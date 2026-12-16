@@ -59,6 +59,7 @@ function enableForm(form, simulated) {
     const { website } = fields;
     delete fields.website;
     if (form.dataset.form === "application") fields.age = fields.age === "on";
+    if (form.dataset.form === "bug") fields.publicAcknowledged = fields.publicAcknowledged === "on";
     const serialized = JSON.stringify(fields);
     if (attempt?.serialized !== serialized) attempt = { serialized, key: crypto.randomUUID() };
 
@@ -81,8 +82,9 @@ function enableForm(form, simulated) {
         throw new Error("Non abbiamo potuto confermare il salvataggio. Riprova con gli stessi dati.");
       }
       status.textContent = (simulated ? "Richiesta di prova ricevuta. " : "Richiesta ricevuta e salvata. ") +
-        "La consegna ai destinatari è separata. Riferimento " + response.reference;
-      if (Object.entries(fields).every(([name, value]) => name === "age"
+        (form.dataset.form === "bug" && fields.visual ? "Il riferimento visivo richiede una revisione. " :
+          "La consegna ai destinatari è separata. ") + "Riferimento " + response.reference;
+      if (Object.entries(fields).every(([name, value]) => typeof value === "boolean"
         ? form.elements[name].checked === value : form.elements[name].value === value)) form.reset();
       attempt = undefined;
     } catch (error) {
@@ -99,35 +101,67 @@ function enableForm(form, simulated) {
   status.textContent = simulated ? "Modalità locale. Usa solo dati fittizi." : "";
 }
 
-async function checkAvailability() {
-  if (!local && location.origin !== publicOrigin) return;
-  const response = await fetch(apiBase + "/api/public/availability", {
-    credentials: "omit", redirect: "error", signal: AbortSignal.timeout(6000),
-  });
-  if (!response.ok || !response.headers.get("Content-Type")?.includes("application/json")) return;
-  const state = await response.json();
-  if (state?.simulated !== local ||
-      !["application", "suggestion", "newsletter"].every((key) => typeof state[key] === "boolean")) return;
+const flowStatuses = [...document.querySelectorAll("[data-flow-status]")];
 
-  for (const template of document.querySelectorAll("[data-form-template]")) {
-    const kind = template.dataset.formTemplate;
-    if (state[kind] !== true) continue;
-    const content = template.content.cloneNode(true);
-    enableForm(content.querySelector("[data-form]"), state.simulated);
-    template.replaceWith(content);
-    document.querySelector(`[data-flow-status="${kind}"]`).textContent =
-      local ? "Modulo simulato aperto. Usa solo dati fittizi." : "Modulo aperto.";
+function reportAvailability(message) {
+  for (const status of flowStatuses) {
+    // Preserve the alternative contact link, where present.
+    const alternative = status.querySelector("a");
+    status.textContent = message;
+    if (alternative) status.append(" Contatto: ", alternative, ".");
+  }
+}
+
+async function checkAvailability() {
+  if (!flowStatuses.length || (!local && location.origin !== publicOrigin)) return;
+  reportAvailability("Stiamo verificando la disponibilità.");
+  let response;
+  try {
+    response = await fetch(apiBase + "/api/public/availability", {
+      credentials: "omit", redirect: "error", signal: AbortSignal.timeout(6000),
+    });
+  } catch {
+    reportAvailability("Il servizio non risponde. Riprova più tardi.");
+    return;
+  }
+  if (!response.ok || !response.headers.get("Content-Type")?.includes("application/json")) {
+    reportAvailability("Non riusciamo a verificare lo stato. Riprova più tardi.");
+    return;
+  }
+  const state = await response.json().catch(() => null);
+  if (state?.simulated !== local ||
+      !["application", "suggestion", "newsletter", "bug"].every((key) => typeof state[key] === "boolean")) {
+    reportAvailability("Non riusciamo a verificare lo stato. Riprova più tardi.");
+    return;
+  }
+
+  for (const status of flowStatuses) {
+    const kind = status.dataset.flowStatus;
+    if (!state[kind]) {
+      const alternative = status.querySelector("a");
+      status.textContent = kind === "newsletter" ? "Le iscrizioni sono chiuse al momento." :
+        "Il modulo è chiuso al momento.";
+      if (alternative) status.append(" Contatto: ", alternative, ".");
+      continue;
+    }
+    const template = document.querySelector(`[data-form-template="${kind}"]`);
+    if (template) {
+      const content = template.content.cloneNode(true);
+      enableForm(content.querySelector("[data-form]"), state.simulated);
+      template.replaceWith(content);
+    }
+    status.textContent = local ? "Modalità di prova. Usa solo dati fittizi." :
+      kind === "newsletter" ? "Iscrizioni aperte." : "Modulo aperto.";
     if (kind === "application") {
       document.querySelector("#candidatura").hidden = false;
       document.querySelector("[data-form-entry]").hidden = false;
+    } else if (kind === "newsletter") {
+      const link = document.querySelector("[data-subscribe]");
+      link.href = apiBase + "/iscrizioni/";
+      link.hidden = false;
+      if (!local) link.textContent = "Iscriviti con Discord";
     }
   }
-  const link = document.querySelector("[data-subscribe]");
-  if (link && state.newsletter) {
-    link.href = apiBase + "/iscrizioni/";
-    link.hidden = false;
-    document.querySelector('[data-flow-status="newsletter"]').textContent =
-      local ? "Iscrizione simulata. Usa un profilo fittizio." : "Iscrizioni aperte.";
-  }
 }
-checkAvailability().catch(() => { /* Keep unavailable states and alternatives visible. */ });
+
+checkAvailability().catch(() => reportAvailability("Non riusciamo a verificare lo stato. Riprova più tardi."));

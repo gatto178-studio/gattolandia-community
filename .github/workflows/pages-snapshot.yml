@@ -50,7 +50,7 @@ jobs:
         working-directory: backend
         env:
           GATTO_EXPORT: ../pages-artifact
-          GATTO_PAGES_URL: ${{ steps.pages.outputs.base_url }}
+          GATTO_PAGES_URL: https://gattolandia.gattogamer178.it
         run: |
           npm ci --no-audit --no-fund
           node scripts/local-site.mjs export

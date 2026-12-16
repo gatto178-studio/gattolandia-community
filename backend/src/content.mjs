@@ -12,6 +12,7 @@ const atlasFrames = (name, count) => Array.from({ length: count }, (_, n) =>
 export const publicFiles = Object.freeze([
   "assets/js/atlante.js", ...atlasFrames("isola", 64), ...atlasFrames("mondo", 24),
   "assets/atlante/01-isola-oro.webp", "assets/atlante/02-sezione-carsica.webp",
+  "assets/atlante/01-isola-oro-800.webp", "assets/atlante/02-sezione-carsica-800.webp",
   ...pages, ".nojekyll", "robots.txt", "sitemap.xml",
   "assets/css/site.css", "assets/js/site.js", "assets/js/forms.js",
   "assets/gattolandia-simbolo.webp", "assets/gattolandia-icon-16.png", "assets/gattolandia-icon-32.png", "assets/icons.svg", "assets/LICENSE-Lucide.txt", "assets/hero.webp", "assets/hero-small.webp",
@@ -223,6 +224,9 @@ export async function makeSnapshot({ source, catalog, getMedia, privacy, local =
 
   for (const [path, html] of source.templates) {
     const $ = load(path === "index.html" ? renderHome(html, source.templates.get("roadmap.html")) : html);
+    const canonical = publicOrigin + "/" + (path === "index.html" ? "" : path);
+    $('link[rel="canonical"]').attr("href", canonical);
+    $('meta[property="og:url"]').attr("content", canonical);
     if (path === "index.html" && order.length) {
       $("[data-home-focus] [data-weekly]").append(`<a class="text-link" href="diario/${order[0].doc.slug}.html">Ultimo articolo: ${escape(order[0].doc.title)}</a>`);
     }
@@ -266,6 +270,7 @@ export async function makeSnapshot({ source, catalog, getMedia, privacy, local =
   const urls = [...pages, ...articlePaths].map((path) => `  <url><loc>${publicOrigin}/${path === "index.html" ? "" : path}</loc></url>`);
   files["sitemap.xml"] = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
     urls.join("\n") + "\n</urlset>\n";
+  files["robots.txt"] = `User-agent: *\nAllow: /\nSitemap: ${publicOrigin}/sitemap.xml\n`;
   const members = Object.fromEntries(Object.entries(files).map(([path, value]) => [path, typeof value === "string" ? Buffer.from(value) : value]));
   const total = Object.values(members).reduce((size, value) => size + value.byteLength, 0);
   if (total > 80 * 1024 * 1024) throw new HttpError(413, "L’export supera 80 MB. Riduci le immagini pubblicate.");

@@ -44,7 +44,12 @@ function enableRoadmap(roadmap) {
     syncHash();
   });
   map.addEventListener("focusin", (event) => {
-    if (map.dataset.mapPoint && event.target.hash !== "#" + stages[selected].id) mapPoint(-1);
+    if (!map.dataset.mapPoint || !event.target.matches(".pin:focus-visible")) return;
+    const pin = event.target.getBoundingClientRect();
+    const area = map.getBoundingClientRect();
+    if (pin.left < area.left || pin.right > area.right || pin.top < area.top || pin.bottom > area.bottom) {
+      mapPoint(stages.findIndex((stage) => "#" + stage.id === event.target.hash));
+    }
   });
 
   function select(index, announce = false) {

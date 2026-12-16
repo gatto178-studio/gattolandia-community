@@ -10,6 +10,8 @@ const cameras = [...document.querySelectorAll("[data-camera]")].map((section) =>
   const loading = new Map();
   const cutaway = [...section.querySelectorAll(".hero-cutaway-art img")];
   let cutawayReady = false;
+  let cutawayStarted = false;
+  let cutawayArmed = false;
   let desired = first;
   let visible = first;
   let direction = reverse ? -1 : 1;
@@ -23,22 +25,22 @@ const cameras = [...document.querySelectorAll("[data-camera]")].map((section) =>
   }
 
   function updateHeroCutaway(index) {
-    if (!cutawayReady) return;
+    if (!cutawayArmed) return;
     if (index < 12) delete section.dataset.cutaway;
     else if (index < 15) section.dataset.cutaway = "entry-" + (index - 11);
-    else if (index < 34) section.dataset.cutaway = "surface";
-    else if (index < 41) section.dataset.cutaway = "blend-" + (index - 33);
+    else if (index < 32) section.dataset.cutaway = "surface";
+    else if (index < 43) section.dataset.cutaway = "blend-" + (index - 31);
     else section.dataset.cutaway = "cave";
   }
 
-  if (cutaway.length) {
+  function loadCutaway() {
+    cutawayStarted = true;
     Promise.all(cutaway.map(async (layer) => {
+      layer.sizes = "(max-width: 688px) 80vw, 52vw";
+      layer.srcset = layer.dataset.small + " 800w, " + layer.dataset.src + " " + layer.getAttribute("width") + "w";
       layer.src = layer.dataset.src;
       await layer.decode();
-    })).then(() => {
-      cutawayReady = true;
-      updateHeroCutaway(desired);
-    }).catch(() => { /* Keep the original frame sequence if either concept fails. */ });
+    })).then(() => { cutawayReady = true; }).catch(() => { /* Retain the loaded surface frames. */ });
   }
 
   function show(index, url) {
@@ -84,13 +86,14 @@ const cameras = [...document.querySelectorAll("[data-camera]")].map((section) =>
   }
 
   function schedule() {
+    if (cutaway.length && cutawayArmed && desired >= 15) return;
     if (desired === first) show(first, poster);
     else if (decoded.has(desired)) show(desired, decoded.get(desired).src);
 
     const wanted = [];
     for (let offset = 0; offset <= 4; offset += 1) {
       const index = desired + direction * offset;
-      if (index >= 0 && index <= last) wanted.push(index);
+      if (index >= 0 && index <= last && (!cutaway.length || index < (cutawayArmed ? 15 : 12))) wanted.push(index);
     }
     const nearby = new Set(wanted);
     for (const [index, frame] of loading) {
@@ -117,10 +120,13 @@ const cameras = [...document.querySelectorAll("[data-camera]")].map((section) =>
     if (distance <= 0 || bounds.bottom < 0 || bounds.top >= innerHeight) return;
     const progress = (top - bounds.top) / distance;
     const index = Math.max(0, Math.min(last, Math.round(progress * last)));
-    const next = reverse ? last - index : index;
+    if (cutaway.length && !cutawayStarted) loadCutaway();
+    if (cutawayReady && index < 12) cutawayArmed = true;
+    const target = cutaway.length && !cutawayArmed ? Math.min(index, 11) : index;
+    const next = reverse ? last - target : target;
     if (next !== desired) direction = Math.sign(next - desired);
     desired = next;
-    section.dataset.requested = String(desired);
+    section.dataset.requested = String(reverse ? last - index : index);
     updateHeroCutaway(desired);
     schedule();
   };

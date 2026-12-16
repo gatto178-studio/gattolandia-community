@@ -16,10 +16,12 @@ integrations:
   # Con forms attivo, abilita separatamente i due moduli.
   applications: false
   suggestions: false
+  bugReports: false
   pages: false
   newsletter: false
 privacy:
   confirmed: false
+  publicBugConfirmed: false
   controller: ""
   retentionDays: null
   noticeRetentionDays: null

@@ -1,3 +1,5 @@
+import { publicBugRepo } from "./config.mjs";
+
 export class RemoteError extends Error {
   constructor(kind, message, delay = 0) {
     super(message);
@@ -20,6 +22,16 @@ export function messageFor(job) {
 }
 
 export function issueFor(job) {
+  if (job.kind === "bug") {
+    const { page, problem, expected, steps, device, os, browser } = job.payload;
+    const sections = [["Pagina", page], ["Problema", problem], ["Atteso", expected], ["Passaggi", steps],
+      ["Dispositivo", device], ["Sistema operativo", os], ["Browser", browser]];
+    return {
+      title: "[Bug sito] " + page,
+      body: `<!-- ${marker(job.submission)} -->\n\n` + sections.map(([title, value]) =>
+        `## ${title}\n\n` + value.split("\n").map((line) => "    " + line).join("\n")).join("\n\n"),
+    };
+  }
   return {
     title: `Suggerimento · ${safeLine(job.payload.title)}`,
     body: `<!-- ${marker(job.submission)} -->\n\n${(job.payload.nickname ? "Firma: " + safeLine(job.payload.nickname) + "\n\n" + job.payload.text : job.payload.text).split("\n").map((line) => "    " + line).join("\n")}`,
@@ -59,11 +71,21 @@ export function networkAdapter(config) {
     "X-GitHub-Api-Version": "2022-11-28",
   }, body);
   const issues = (path, body) => github(config.github.issuesRepo, path, env.GITHUB_ISSUES_TOKEN, body);
+  const publicIssues = (path, body) => github(publicBugRepo, path, env.GITHUB_PUBLIC_BUG_TOKEN, body);
+  const issueRequest = (job) => job.target === "public-issue" ? publicIssues : issues;
   const workflow = "/actions/workflows/pages-snapshot.yml";
   const actions = (path, body) => github(config.github.pagesRepo, path, env.GITHUB_PAGES_TOKEN, body);
   let discordBot;
 
   async function destination(job) {
+    if (job.target === "public-issue") {
+      const repository = await publicIssues("");
+      if (repository.private !== false || repository.has_issues !== true ||
+          repository.full_name?.toLowerCase() !== publicBugRepo) {
+        throw new RemoteError("failed", "Destinazione pubblica della vetrina non verificata.");
+      }
+      return publicBugRepo;
+    }
     if (job.target === "issue") {
       const repository = await issues("");
       if (!repository.private || repository.full_name.toLowerCase() !== config.github.issuesRepo.toLowerCase()) {
@@ -91,7 +113,13 @@ export function networkAdapter(config) {
   }
 
   async function deliver(job) {
-    if (job.target === "issue") return String((await issues("/issues", issueFor(job))).number);
+    if (["issue", "public-issue"].includes(job.target)) {
+      if (job.target === "public-issue" && (job.kind !== "bug" || job.payload.visual)) {
+        throw new RemoteError("failed", "Segnalazione pubblica da revisionare.");
+      }
+      const result = await issueRequest(job)("/issues", issueFor(job));
+      return Number.isInteger(result?.number) && result.number > 0 ? String(result.number) : null;
+    }
     return sendDM(job.dest, job.submission, messageFor(job));
   }
 
@@ -106,10 +134,10 @@ export function networkAdapter(config) {
   }
 
   async function find(job) {
-    if (job.target === "issue") {
+    if (["issue", "public-issue"].includes(job.target)) {
       const since = new Date(job.created - 60_000).toISOString();
       for (let page = 1; page <= 4; page++) {
-        const rows = await issues(`/issues?state=all&sort=created&direction=desc&per_page=100&page=${page}&since=${encodeURIComponent(since)}`);
+        const rows = await issueRequest(job)(`/issues?state=all&sort=created&direction=desc&per_page=100&page=${page}&since=${encodeURIComponent(since)}`);
         const match = rows.find((item) => !item.pull_request && item.body?.startsWith(`<!-- ${marker(job.submission)} -->\n`));
         if (match) return String(match.number);
         if (rows.length < 100) break;
@@ -174,7 +202,7 @@ export function simulation(db, hooks = {}) {
     async deliver(job) {
       await hooks.beforeDelivery?.(job);
       const result = `finto-${job.submission}-${job.target}`;
-      const content = job.target === "issue" ? issueFor(job) : messageFor(job);
+      const content = ["issue", "public-issue"].includes(job.target) ? issueFor(job) : messageFor(job);
       await save(key(job), { result, content });
       await hooks.afterDelivery?.(job);
       return result;

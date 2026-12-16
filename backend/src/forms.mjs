@@ -1,13 +1,14 @@
 import { randomUUID } from "node:crypto";
-import { formEnabled, HttpError, refPattern } from "./config.mjs";
+import { formEnabled, HttpError, publicOrigin, refPattern } from "./config.mjs";
 import { hash, sign, equal, consumeLimit } from "./security.mjs";
 import { run } from "./db.mjs";
 
 const day = 86_400_000;
-const targets = { application: ["discord", "dm"], suggestion: ["discord", "issue"] };
+const targets = { application: ["discord", "dm"], suggestion: ["discord", "issue"], bug: ["public-issue"] };
 const allowed = {
   application: ["discord", "github", "age", "interest", "interestOther", "agent", "agentOther", "motivation"],
   suggestion: ["title", "text", "nickname"],
+  bug: ["page", "problem", "expected", "steps", "device", "os", "browser", "visual", "publicAcknowledged"],
 };
 
 function field(value, min, max, label) {
@@ -33,11 +34,44 @@ function choice(value, other, options, label) {
   return value;
 }
 
+const sitePaths = new Set(["/", "/index.html", "/mondo.html", "/roadmap.html", "/segui.html",
+  "/collabora.html", "/chi-siamo.html", "/diario.html", "/galleria.html", "/privacy.html"]);
+
+function bugText(value, min, max, label) {
+  const clean = field(value, min, max, label);
+  if (clean !== value.normalize("NFKC").trim() ||
+      /[@]|\b(?:https?:|www\.|file:|mailto:|gh[pousr]_|github_pat_|bearer\s)|(?:\d[ .()+-]*){9,}/i.test(clean)) {
+    throw new HttpError(400, `${label}: rimuovi link, menzioni, recapiti e codici privati.`);
+  }
+  return clean;
+}
+
+function publicBug(data) {
+  if (data.publicAcknowledged !== true) throw new HttpError(400, "Conferma di aver letto l’avviso sulla pubblicazione.");
+  if (typeof data.page !== "string" || data.page.length > 200) throw new HttpError(400, "Indica una pagina della vetrina.");
+  const page = URL.parse(data.page.trim(), publicOrigin);
+  if (!page || page.origin !== publicOrigin || page.username || page.password || page.search || page.hash ||
+      (!sitePaths.has(page.pathname) && !/^\/diario\/[a-z0-9]+(?:-[a-z0-9]+)*\.html$/.test(page.pathname))) {
+    throw new HttpError(400, "Usa il percorso pubblico della vetrina senza parametri o frammenti.");
+  }
+  return {
+    page: page.pathname,
+    problem: bugText(data.problem, 10, 500, "Problema"),
+    expected: bugText(data.expected, 5, 350, "Risultato atteso"),
+    steps: bugText(data.steps, 10, 850, "Passaggi"),
+    device: bugText(data.device, 2, 70, "Dispositivo"),
+    os: bugText(data.os, 2, 70, "Sistema operativo"),
+    browser: bugText(data.browser, 2, 70, "Browser"),
+    visual: bugText(data.visual ?? "", 0, 100, "Riferimento visivo"),
+  };
+}
+
 function submission(kind, body) {
   const data = body?.fields;
   if (!data || typeof data !== "object" || Array.isArray(data) || Object.keys(data).some((key) => !allowed[kind].includes(key))) {
     throw new HttpError(400, "Campi non validi.");
   }
+  if (kind === "bug") return publicBug(data);
   if (kind === "suggestion") {
     return { title: field(data.title, 5, 85, "Titolo").replace(/\n/g, " "),
       text: field(data.text, 15, 1100, "Testo"), nickname: field(data.nickname ?? "", 0, 60, "Nickname") };
@@ -63,6 +97,7 @@ export function mountForms(app, config, db) {
     res.set("Access-Control-Allow-Origin", origin).json({
       simulated: config.local,
       newsletter: config.newsletter === true && (config.local || config.oauth),
+      bug: formEnabled(config, "bug"),
       application: formEnabled(config, "application"),
       suggestion: formEnabled(config, "suggestion"),
     });
@@ -98,7 +133,9 @@ export function mountForms(app, config, db) {
     if (!refPattern.test(key || "")) throw new HttpError(400, "Riferimento di invio non valido.");
     const kind = req.params.kind;
     if (req.body?.website !== "") throw new HttpError(400, "Invio respinto dai controlli antispam.");
-    const payload = JSON.stringify(submission(kind, req.body));
+    const fields = submission(kind, req.body);
+    const needsReview = kind === "bug" && Boolean(fields.visual);
+    const payload = JSON.stringify(fields);
     const digest = sign(config.secret, hash(payload));
     const actorKey = sign(config.secret, `idempotency:${req.clientIP}:${kind}:${key}`);
     const prior = await db.get("SELECT id, digest FROM submissions WHERE idem=?", actorKey);
@@ -124,7 +161,8 @@ export function mountForms(app, config, db) {
           SELECT 1 FROM submissions WHERE kind=? AND digest=? AND created>?
         ) ON CONFLICT(idem) DO NOTHING`, id, kind, payload, digest, actorKey, now, kind, digest, now - day),
       ...targets[kind].map((target) => run(
-        "INSERT INTO deliveries(submission,target,next) SELECT id,?,? FROM submissions WHERE id=?", target, now, id)),
+        "INSERT INTO deliveries(submission,target,next,state) SELECT id,?,?,? FROM submissions WHERE id=?",
+        target, now, needsReview ? "review" : "queued", id)),
     ]);
     if (!inserted.changes) {
       const current = await db.get(`SELECT id, digest FROM submissions

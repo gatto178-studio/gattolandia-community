@@ -111,13 +111,14 @@ export async function makeQueue(config, db, adapter, noticeWork) {
             AND state IN ('queued','sending','uncertain'))`, cutoff, now);
       }
     }
-    if (config.collect) {
+    if (config.collect || config.bugReports) {
       const job = await db.get(`SELECT deliveries.*, s.kind, s.payload, s.created FROM deliveries
         JOIN submissions s ON s.id=deliveries.submission
         WHERE state IN ('queued','uncertain') AND next<=?
-          AND ((s.kind='application' AND ?) OR (s.kind='suggestion' AND ?))
+          AND ((s.kind='application' AND ?) OR (s.kind='suggestion' AND ?) OR (s.kind='bug' AND ?))
         ORDER BY next, target LIMIT 1`, now,
-      Number(formEnabled(config, "application")), Number(formEnabled(config, "suggestion")));
+      Number(formEnabled(config, "application")), Number(formEnabled(config, "suggestion")),
+      Number(formEnabled(config, "bug")));
       if (job) await delivery(job, now);
     }
     await noticeWork(now);

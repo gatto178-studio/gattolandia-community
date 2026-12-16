@@ -35,7 +35,6 @@
         <a href="segui.html">Aggiornamenti</a>
         <a href="collabora.html" aria-current="page" class="nav-cta">Collabora</a>
         <a href="chi-siamo.html">Chi siamo</a>
-        <a class="nav-secondary" href="diario.html">Diario</a>
         <a class="nav-secondary" href="galleria.html">Galleria</a>
       </nav>
     </div>
@@ -63,15 +62,20 @@
       <div class="shell">
         <p class="eyebrow">La community</p>
         <h1>Collabora</h1>
-        <p class="lead">La collaborazione al progetto è volontaria e non retribuita.</p>
+        <p class="lead">Stiamo preparando il Survival e la vetrina. Puoi dare una mano con prove, costruzioni, guide o codice. La collaborazione è volontaria e non retribuita.</p>
       </div>
     </header>
     <div class="shell page-body">
       <section class="prose collaboration-intro" aria-labelledby="candidature-titolo">
         <h2 id="candidature-titolo">Candidati al team</h2>
         <p data-flow-status="application" role="status">Il modulo candidature è al momento indisponibile. Per domande sul team, contatta <a href="https://discord.com/users/855094337985314817">gatto_gamer178 su Discord</a>.</p>
-        <a class="button primary" data-form-entry="application" href="#candidatura" hidden>Invia una candidatura</a>
+        <a class="button primary" data-form-entry="application" href="#candidatura" hidden>Candidati</a>
         <p>Il playtest è un percorso distinto e avverrà su invito, se approvato. Per le notizie c’è la pagina <a href="segui.html">Aggiornamenti</a>.</p>
+      </section>
+      <!-- Aggiornare qui soltanto i lavori aperti e confermati. -->
+      <section class="prose content-rule" id="lavori">
+        <h2>Ci serve adesso</h2>
+        <p>Se trovi un problema nella vetrina, puoi riprodurlo e <a href="#bug-vetrina">segnalarlo con i passaggi</a>. Per conoscere le verifiche di gioco in corso, consulta <a href="roadmap.html#focus">l’ultimo aggiornamento</a>.</p>
       </section>
       <div class="split content-rule">
         <section class="prose">
@@ -84,12 +88,13 @@
           </ul>
         </section>
         <section class="prose">
-          <h2>Competenze facoltative</h2>
+          <h2>Competenze che ci servono nel tempo</h2>
           <p>Puoi riprodurre un bug della vetrina, migliorare una guida o partecipare a un test quando autorizzato.</p>
           <dl class="skills-list">
-            <dt>Sviluppo</dt><dd>Java, sviluppo frontend o backend, Linux, plugin e datapack.</dd>
-            <dt>Minecraft e costruzioni</dt><dd>Conoscenza del gioco, progettazione e costruzione.</dd>
-            <dt>Grafica, test e guide</dt><dd>Illustrazione, accessibilità, verifiche e documentazione.</dd>
+            <dt>Java, plugin e datapack</dt><dd>Verificare una ricetta o preparare una prova ripetibile di una meccanica.</dd>
+            <dt>Web e strumenti Discord</dt><dd>Correggere un dettaglio responsive o migliorare il messaggio di errore di un bot.</dd>
+            <dt>Costruzioni, texture e resource pack</dt><dd>Provare una palette di blocchi o documentare come si legge una texture in gioco.</dd>
+            <dt>Grafica, test e guide</dt><dd>Riprodurre un problema da tastiera o chiarire un passaggio di una guida.</dd>
           </dl>
           <p>Minecraft è utile per i test in gioco. Per grafica, accessibilità e documentazione puoi contribuire anche senza averlo.</p>
         </section>
@@ -97,7 +102,7 @@
       <div class="split content-rule">
         <section class="prose" id="candidatura" hidden>
           <h2>Candidatura al team</h2>
-          <p>Ti ricontatteremo su Discord se serviranno altre informazioni.</p>
+          <p>Il modulo salva la richiesta e la mette in coda per il canale riservato. Discord è il recapito per eventuali chiarimenti. <a href="privacy.html#candidature">Come trattiamo i dati</a>.</p>
           <template data-form-template="application">
           <form class="community-form" data-form="application">
             <fieldset disabled>
@@ -137,13 +142,40 @@
           <p>Leggi come vengono gestiti gli invii nella <a href="privacy.html">pagina Privacy</a>.</p>
         </section>
       </div>
+      <section class="prose content-rule" id="bug-vetrina">
+        <h2>Segnala un bug del sito</h2>
+        <p>Per problemi della vetrina pubblica. Il modulo non richiede un account GitHub né un recapito.</p>
+        <p data-flow-status="bug" role="status">Modulo non disponibile al momento. Riprova più tardi.</p>
+        <template data-form-template="bug">
+          <form class="community-form" data-form="bug">
+            <fieldset disabled>
+              <legend class="sr-only">Dettagli della segnalazione pubblica</legend>
+              <label>Pagina o percorso pubblico <input name="page" required maxlength="200" placeholder="/roadmap.html"></label>
+              <label>Problema <textarea name="problem" required minlength="10" maxlength="500" rows="3"></textarea></label>
+              <label>Risultato atteso <textarea name="expected" required minlength="5" maxlength="350" rows="2"></textarea></label>
+              <label>Passaggi per riprodurlo <textarea name="steps" required minlength="10" maxlength="850" rows="4"></textarea></label>
+              <label>Dispositivo <input name="device" required minlength="2" maxlength="70"></label>
+              <label>Sistema operativo <input name="os" required minlength="2" maxlength="70"></label>
+              <label>Browser <input name="browser" required minlength="2" maxlength="70"></label>
+              <label>Riferimento a screenshot o video, facoltativo <input name="visual" maxlength="100" placeholder="Es. video del menu che si chiude"></label>
+              <p>Descrivi il materiale senza link o file. La presenza di un riferimento richiede una revisione.</p>
+              <p><strong>Le segnalazioni ammissibili diventano issue visibili a tutti.</strong> Evita nomi, recapiti, token, menzioni e dati personali. <a href="privacy.html#bug">Come trattiamo le segnalazioni</a>.</p>
+              <label class="check"><input name="publicAcknowledged" type="checkbox" required> Ho letto l’avviso sulla pubblicazione.</label>
+              <label class="form-trap" aria-hidden="true">Sito web <input name="website" tabindex="-1" autocomplete="off"></label>
+              <button type="submit" class="button primary">Invia segnalazione</button>
+            </fieldset>
+            <p class="form-status" role="status"></p>
+          </form>
+        </template>
+        <p><a href="https://github.com/gatto178-studio/gattolandia-community/issues/new/choose">Alternativa: modulo pubblico su GitHub</a>. Anche lì le issue sono pubbliche.</p>
+      </section>
       <div class="content-rule">
         <section class="prose" id="contatti">
           <h2>Contatti di progetto e privacy</h2>
           <p>Per domande sul progetto o richieste relative ai tuoi dati, contatta <a href="https://discord.com/users/855094337985314817">gatto_gamer178 su Discord</a>.</p>
           <p>Le segnalazioni qui sotto riguardano la vetrina. Le issue sono pubbliche: evita candidature, recapiti e dati personali.</p>
           <!-- CONTATTO: l’unico link pubblico di contatto è qui. -->
-          <a class="button outline" href="https://github.com/gatto178-studio/gattolandia-community/issues/new/choose">Segnala un bug del sito <span aria-hidden="true">↗</span></a>
+          <p><a href="#bug-vetrina">Bug della vetrina</a> · <a href="chi-siamo.html">Il team</a> · <a href="privacy.html">Privacy</a></p>
         </section>
       </div>
     </div>

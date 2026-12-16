@@ -12,6 +12,8 @@ export const localActors = Object.freeze({
 });
 export const publicOrigin = "https://gattolandia.gattogamer178.it";
 export const apiOrigin = "https://api-gattolandia.gattogamer178.it";
+export const publicBugRepo = "gatto178-studio/gattolandia-community";
+export const privateSuggestionRepo = "gatto178-studio/gattolandia";
 export const refPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 export const snowflake = /^[1-9][0-9]{16,19}$/;
 const repository = /^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/;
@@ -32,13 +34,14 @@ export function localConfig(overrides = {}) {
     origins: [`http://127.0.0.1:${port}`, "http://127.0.0.1:8000"],
     data: resolve(process.env.GATTO_LOCAL_DATA || "data/local"), secret: randomBytes(32).toString("hex"),
     owner: localActors.owner, editors: [localActors.editor],
-    collect: true, publish: true, newsletter: true, oauth: false, retentionDays: 7, noticeRetentionDays: 7,
+    collect: true, bugReports: true, publish: true, newsletter: true, oauth: false, retentionDays: 7, noticeRetentionDays: 7,
     tick: 250, ...overrides,
   };
 }
 
 export function formEnabled(config, kind) {
-  return config.collect && config.formKinds?.[kind] !== false;
+  if (kind === "bug") return config.bugReports === true;
+  return config.collect === true && config.formKinds?.[kind] !== false;
 }
 
 export async function configuration(local) {
@@ -68,6 +71,7 @@ export async function configuration(local) {
     throw new Error("I flag applications e suggestions devono essere booleani.");
   }
   const collect = integrations.forms === true && Object.values(formKinds).some(Boolean);
+  const bugReports = integrations.bugReports === true;
   const publish = integrations.pages === true;
   const newsletter = integrations.newsletter === true;
   if (newsletter && (!oauth || !env.DISCORD_BOT_TOKEN || !positiveDays(privacy.noticeRetentionDays))) {
@@ -76,7 +80,7 @@ export async function configuration(local) {
   if (oauth && (!snowflake.test(env.DISCORD_CLIENT_ID) || !env.DISCORD_CLIENT_SECRET)) {
     throw new Error("Credenziali OAuth mancanti.");
   }
-  if ((collect || newsletter) && (privacy.confirmed !== true || typeof privacy.controller !== "string" ||
+  if ((collect || newsletter || bugReports) && (privacy.confirmed !== true || typeof privacy.controller !== "string" ||
       !privacy.controller.trim() || typeof privacy.retentionNotice !== "string" ||
       !privacy.retentionNotice.trim() || !positiveDays(privacy.retentionDays))) {
     throw new Error("Completa e conferma l’informativa prima di attivare i moduli.");
@@ -85,9 +89,13 @@ export async function configuration(local) {
   if (collect && (!validId(ids.guild) || !env.DISCORD_BOT_TOKEN ||
       (formKinds.application && (!validId(ids.applications) || !validId(ids.dmRecipient))) ||
       (formKinds.suggestion && (!validId(ids.suggestions) || !repository.test(github.issuesRepo) ||
-        github.issuesRepo.toLowerCase() === "gatto178-studio/gattolandia-community" || !env.GITHUB_ISSUES_TOKEN)) ||
+        github.issuesRepo.toLowerCase() !== privateSuggestionRepo || !env.GITHUB_ISSUES_TOKEN)) ||
       (formKinds.application && formKinds.suggestion && ids.applications === ids.suggestions))) {
     throw new Error("Configurazione separata di Discord e della repo issue mancante o non valida.");
+  }
+  if (bugReports && (privacy.publicBugConfirmed !== true || !env.GITHUB_PUBLIC_BUG_TOKEN ||
+      [env.GITHUB_ISSUES_TOKEN, env.GITHUB_PAGES_TOKEN].includes(env.GITHUB_PUBLIC_BUG_TOKEN))) {
+    throw new Error("Conferma l’inoltro pubblico e configura un token dedicato alle issue della vetrina.");
   }
   if (publish && (!oauth || github.pagesRepo !== "gatto178-studio/gattolandia-community" ||
       !github.pagesRef || !env.GITHUB_PAGES_TOKEN ||
@@ -101,7 +109,7 @@ export async function configuration(local) {
     local: false, host: "0.0.0.0", port: 8780, api: apiOrigin, origins: [publicOrigin],
     owner: ids.owner, editors: ids.editors, ids, github,
     data: resolve(env.GATTO_DATA || "data/service"), secret: env.GATTO_SECRET,
-    privacy, retentionDays: privacy.retentionDays || 7, noticeRetentionDays: privacy.noticeRetentionDays, oauth, collect, formKinds, publish, newsletter,
+    privacy, retentionDays: privacy.retentionDays || 7, noticeRetentionDays: privacy.noticeRetentionDays, oauth, collect, formKinds, bugReports, publish, newsletter,
     tick: 2500, env,
     trustTunnel: config.trustTunnel === true,
   };

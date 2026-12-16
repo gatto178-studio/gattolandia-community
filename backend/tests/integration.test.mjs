@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
 import { unzipSync, zipSync } from "fflate";
 import sharp from "sharp";
-import { localConfig, localActors } from "../src/config.mjs";
+import { localConfig, localActors, publicOrigin } from "../src/config.mjs";
 import { createService } from "../src/server.mjs";
 import { publicFiles } from "../src/content.mjs";
 import { RemoteError, issueFor } from "../src/integrations.mjs";
@@ -30,7 +30,7 @@ async function start(config, hooks) {
   const base = `http://127.0.0.1:${server.address().port}`;
   config.api = base;
   config.origins = [base];
-  return { ...service, base, async stop() {
+  return { ...service, base, configuredOrigins: config.origins, async stop() {
     await new Promise((resolve) => server.close(resolve));
     await service.close();
   } };
@@ -294,13 +294,18 @@ test("profilo senza integrazioni: invii e dispatch disabilitati", async () => {
 test("stato pubblico e moduli separati, con origine esatta", async () => {
   const data = await mkdtemp(join(work, "public-gates-"));
   const service = await start(localConfig({
-    data, publish: false, newsletter: false, formKinds: { application: false, suggestion: true },
+    data, publish: false, newsletter: false, bugReports: false, formKinds: { application: false, suggestion: true },
   }));
   try {
     const client = api(service);
     const status = await client("/api/public/availability");
+    // Run the deployed origin policy with a fake adapter and disposable database.
+    service.configuredOrigins.push(publicOrigin);
+    const custom = await client("/api/public/availability", { headers: { Origin: publicOrigin } });
+    assert.equal(custom.status, 200);
+    assert.equal(custom.headers.get("access-control-allow-origin"), publicOrigin);
     assert.equal(status.status, 200);
-    assert.deepEqual(status.value, { simulated: true, newsletter: false, application: false, suggestion: true });
+    assert.deepEqual(status.value, { simulated: true, newsletter: false, bug: false, application: false, suggestion: true });
     assert.equal(status.headers.get("access-control-allow-origin"), service.base);
     assert.match(status.headers.get("vary"), /Origin/i);
     assert.equal(status.headers.get("cache-control"), "no-store");
@@ -310,6 +315,53 @@ test("stato pubblico e moduli separati, con origine esatta", async () => {
     assert.equal((await client("/api/forms/application")).status, 503);
     assert.equal((await client("/api/forms/suggestion")).status, 200);
     assert.equal((await client("/api/follower")).status, 503);
+  } finally { await service.stop(); }
+});
+
+test("bug vetrina: validazione, moderazione del riferimento e riconciliazione", async () => {
+  const data = await mkdtemp(join(work, "public-bug-"));
+  let attempts = 0;
+  const service = await start(localConfig({ data, collect: false, newsletter: false, publish: false, tick: 40 }), {
+    afterDelivery(job) {
+      if (job.kind !== "bug") return;
+      attempts++;
+      throw new RemoteError("uncertain", "Risposta simulata persa.");
+    },
+  });
+  const path = "/api/forms/bug";
+  const fields = { page: "/roadmap.html", problem: "Il pannello non appare nella prova fittizia.",
+    expected: "Mostrare il dettaglio.", steps: "Aprire la carta, poi toccare la tappa.",
+    device: "Telefono di prova", os: "Sistema fittizio", browser: "Browser fittizio", publicAcknowledged: true };
+  const client = api(service);
+  try {
+    const { challenge } = (await client(path)).value;
+    const send = (values, anti = challenge, key = randomUUID()) => client(path, {
+      method: "POST", headers: { "Idempotency-Key": key }, data: { fields: values, website: "", challenge: anti },
+    });
+    for (const invalid of [{ publicAcknowledged: false }, { page: "https://example.invalid/" },
+      { page: "/roadmap.html?private=1" }, { problem: "Menzione @everyone con recapito." },
+      { visual: "https://example.invalid/video" }]) {
+      assert.equal((await send({ ...fields, ...invalid })).status, 400);
+    }
+    await pause(1250);
+    const key = randomUUID();
+    const result = await send(fields, challenge, key);
+    assert.equal(result.status, 202);
+    assert.equal((await send(fields, challenge, key)).value.reference, result.value.reference);
+    const row = await eventually(async () => {
+      const job = await service.db.get("SELECT * FROM deliveries WHERE submission=?", result.value.reference);
+      return job?.state === "sent" && job;
+    }, "riconciliazione bug pubblico");
+    assert.equal(row.target, "public-issue");
+    assert.equal(attempts, 1);
+    const fake = await service.db.get("SELECT result FROM simulated WHERE key=?", result.value.reference + ":public-issue");
+    assert.match(JSON.parse(fake.result).content.body, /## Passaggi/);
+    const next = (await client(path)).value.challenge;
+    await pause(1250);
+    const held = await send({ ...fields, visual: "Video del menu" }, next);
+    assert.equal(held.status, 202);
+    assert.equal((await service.db.get("SELECT state FROM deliveries WHERE submission=?", held.value.reference)).state, "review");
+    assert.equal(await service.db.get("SELECT result FROM simulated WHERE key=?", held.value.reference + ":public-issue"), undefined);
   } finally { await service.stop(); }
 });
 
