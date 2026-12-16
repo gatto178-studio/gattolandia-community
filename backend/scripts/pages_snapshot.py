@@ -20,6 +20,10 @@ PAGES = {
     "assets/gatto-personale.webp", "assets/studio.webp",
     "assets/fonts/Sora.ttf", "assets/fonts/Manrope.ttf", "assets/fonts/OFL-Sora.txt", "assets/fonts/OFL-Manrope.txt",
 }
+PAGES.add("assets/js/atlante.js")
+for shot, count in (("isola", 64), ("mondo", 24)):
+    PAGES.update(f"assets/atlante/{shot}-{frame:03}.webp" for frame in range(count))
+
 REVISION = r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}"
 GENERATED = re.compile(r"(diario/[a-z0-9]+(?:-[a-z0-9]+)*\.html|assets/diario/misure\.css|assets/diario/" + REVISION + r"\.webp)")
 

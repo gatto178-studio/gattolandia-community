@@ -83,6 +83,12 @@ La presentazione di tutte le pagine vive in CSS esterni. `assets/js/site.js` ges
 
 Lo Studio ricava gli slot dalle pagine pubbliche. Per aggiungerne uno, usa per esempio `<div data-slot="mondo-note" data-slot-label="Il mondo · Note" data-slot-version="1"></div>` in una pagina già inclusa nell’export. Gli ID sono univoci e stabili. Aggiorna l’etichetta liberamente, ma incrementa la versione se cambi la destinazione editoriale dello slot. Uno slot spostato o rimosso (oppure con versione diversa) richiede una nuova selezione prima di pubblicare quella bozza. Gli articoli già online restano nell’archivio.
 
+### Due riprese dell’Atlante
+
+La Home controlla con lo scroll due sequenze WebP prerenderizzate dello stesso modello 3D. Il poster è il fotogramma zero. I successivi vengono richiesti quando la camera si muove. Il browser conserva al massimo dodici fotogrammi decodificati per ripresa. Con JavaScript o media indisponibili, restano poster, contenuti, CTA e mappa. Le riprese rispondono allo scroll anche con movimento ridotto.
+
+Per rigenerare il concept, esegui `python tools/render_atlas.py` con NumPy e Pillow. Il generatore è uno strumento offline. Il sito esportato ha bisogno soltanto dei WebP in `assets/atlante/` e di `assets/js/atlante.js`. Se cambi il numero dei fotogrammi, aggiorna i conteggi nel generatore, in `index.html`, nelle due allowlist `backend/src/content.mjs` e `backend/scripts/pages_snapshot.py`, quindi riesegui `backend/tests/camera_ui.py` contro l’export statico.
+
 ### Marchio e favicon
 
 I derivati pubblici si trovano in [assets](assets/README.md). La navbar usa `gattolandia-simbolo.webp` e `wordmark.webp` nello stesso link. Le favicon sono PNG da 16 e 32 px. Se sostituisci i derivati con nomi nuovi, aggiorna le nove pagine e le allowlist di `backend/src/content.mjs` e `backend/scripts/pages_snapshot.py`. Gli articoli ereditano brand e favicon dal Diario.

@@ -18,6 +18,7 @@
   <link rel="icon" href="assets/gattolandia-icon-16.png" type="image/png" sizes="16x16">
   <link rel="stylesheet" href="assets/css/site.css">
   <script src="assets/js/site.js" defer></script>
+  <script src="assets/js/atlante.js" defer></script>
 </head>
 <body>
   <a class="skip" href="#contenuto">Vai al contenuto</a>
@@ -35,8 +36,8 @@
   </header>
   <main id="contenuto" tabindex="-1" class="home">
 
-    <section class="hero-sequence" aria-labelledby="titolo">
-      <div class="hero">
+    <section class="hero-sequence" data-camera data-frames="64" aria-labelledby="titolo">
+      <div class="hero" data-camera-view>
       <svg class="topography" viewBox="0 0 1200 670" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
   <g class="contours">
     <path d="M-145 128C-52 214 139 208 191 123S313 24 372 42 478 12 494-78"/>
@@ -72,8 +73,8 @@
           </div>
         </div>
         <figure class="hero-island">
-          <img src="assets/isola.webp" srcset="assets/isola-small.webp 640w, assets/isola.webp 1080w" sizes="(max-width: 672px) 90vw, 52vw" alt="Isola voxel a forma di testa di gatto, con due laghi turchesi e un rilievo centrale" width="1254" height="1254" fetchpriority="high">
-          <figcaption>Concept · L’isola di Gattolandia</figcaption>
+          <img src="assets/atlante/isola-000.webp" alt="Modello voxel di Gattolandia, con due laghi turchesi e un rilievo centrale" width="720" height="576" fetchpriority="high" data-camera-image>
+          <figcaption>Concept · Dalla superficie al sottosuolo</figcaption>
         </figure>
       </div>
       <a class="down-link" href="#viaggio" aria-label="Vai alla mappa del viaggio"><span aria-hidden="true"></span></a>
@@ -86,10 +87,12 @@
         <p>Due laghi disegnano gli occhi dell’isola. Fra rilievi, fiumi e coste ispirate all’Italia, l’obiettivo è lasciare ai giocatori spazio per esplorare, costruire insediamenti e collegarli nel tempo.</p>
         <a class="text-link" href="mondo.html">Conosci il mondo <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#arrow-up-right"/></svg></a>
       </div>
-      <figure class="editorial-image world-expansion">
-        <img src="assets/hero.webp" alt="L’isola a forma di gatto vista dall’alto al tramonto" width="1500" height="1000" loading="lazy">
-        <figcaption>Concept · L’isola tra i rilievi e il mare</figcaption>
-      </figure>
+      <div class="world-camera" data-camera data-frames="24">
+        <figure class="editorial-image" data-camera-view>
+          <img src="assets/atlante/mondo-000.webp" alt="La sponda di uno dei laghi, tra pendii e conifere voxel" width="720" height="576" loading="lazy" data-camera-image>
+          <figcaption>Concept · Dal lago all’intera isola</figcaption>
+        </figure>
+      </div>
     </section>
     <section class="shell home-atlas chapter" id="viaggio" aria-labelledby="titolo-viaggio">
       <h2 id="titolo-viaggio">La mappa del viaggio</h2>

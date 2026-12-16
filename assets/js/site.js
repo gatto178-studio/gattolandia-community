@@ -108,22 +108,3 @@ else if (homeMap && /^https?:$/.test(location.protocol)) {
 if (location.hostname === "127.0.0.1") {
   for (const link of document.querySelectorAll("[data-subscribe]")) link.href = "/iscrizioni/";
 }
-
-const scene = document.querySelector(".hero-sequence");
-if (scene && !CSS.supports("(animation-timeline: view()) and (animation-range: contain 0px contain 1px)")) {
-  const bands = ["scene-quarter", "scene-half", "scene-three-quarters", "scene-end"];
-  scene.classList.add("scene-banded");
-  let previous = -1;
-  function updateSceneBand() {
-    const distance = scene.offsetHeight - scene.firstElementChild.offsetHeight;
-    const progress = distance > 0 ? -scene.getBoundingClientRect().top / distance : 0;
-    const band = Math.max(0, Math.min(4, Math.round(progress * 4)));
-    if (previous === band) return;
-    if (previous > 0) scene.classList.remove(bands[previous - 1]);
-    if (band > 0) scene.classList.add(bands[band - 1]);
-    previous = band;
-  }
-  window.addEventListener("scroll", updateSceneBand, { passive: true });
-  window.addEventListener("resize", updateSceneBand, { passive: true });
-  updateSceneBand();
-}

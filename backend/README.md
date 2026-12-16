@@ -39,18 +39,66 @@ Su Linux o in container, il lockfile si installa con `npm ci`. L’immagine Dock
 
 ## Avvio o aggiornamento sul Synology
 
-Dalla root del checkout pubblico sul NAS, dopo aver preparato **la copia locale** di config ed ambiente come indicato sotto, usa sempre lo stesso nome di progetto. Prima di aggiornare un volume con dati, ferma il servizio e verifica un backup completo seguendo **Dati e operatività**. Prepara il backup in una destinazione diversa dal volume, verifica che l’archivio sia leggibile e prova il ripristino in un volume isolato prima di migrare quello operativo.
+Target DS920+ con architettura amd64. Serve il plugin `docker compose` (comando con lo spazio) con supporto per `bind.create_host_path`, profili e `up --wait`. Il percorso verificato su Docker Desktop usa Compose **v5.1.3** ed Engine **29.4.1**. Controlla la versione di Container Manager e il risultato di `config --quiet` sul Synology prima di avviare. La versione installata sul NAS va verificata in sede.
+
+Dalla root di un checkout pubblico sul disco del Synology, prepara i file ignorati da Git una sola volta. Il container usa UID/GID 1000 e monta il YAML in sola lettura. Il file ambiente viene letto da Compose, fuori dall’immagine.
+
+```sh
+umask 077
+cp -n backend/config.example.yml backend/config.yml
+cp -n backend/.env.example backend/.env
+sudo chown root:1000 backend/config.yml
+sudo chmod 640 backend/config.yml
+chmod 600 backend/.env
+openssl rand -hex 32
+```
+
+Inserisci il valore generato in `GATTO_SECRET` dentro `backend/.env`. Tieni su `false` OAuth, moduli, dispatch Pages e newsletter nel YAML durante la prova di avvio. Il percorso del file si può sostituire con `GATTO_CONFIG_FILE` come variabile d’ambiente Compose per le fixture, e il percorso di produzione predefinito è `backend/config.yml`.
+
+Usa sempre lo stesso nome di progetto e una sola istanza. Prima di aggiornare un volume con dati, ferma il connettore e NAS, verifica un backup su un altro disco e provalo in un volume isolato prima di migrare.
 
 ```sh
 export GATTO_REVISION="$(git rev-parse HEAD)"
 docker compose -p gattolandia-community-nas --env-file backend/.env -f backend/compose.yml config --quiet
-docker compose -p gattolandia-community-nas --env-file backend/.env -f backend/compose.yml up -d --build nas
+docker compose -p gattolandia-community-nas --env-file backend/.env -f backend/compose.yml up -d --build --wait --wait-timeout 90 nas
 docker compose -p gattolandia-community-nas --env-file backend/.env -f backend/compose.yml ps
 container="$(docker compose -p gattolandia-community-nas --env-file backend/.env -f backend/compose.yml ps -q nas)"
 docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}} {{.State.Health.Status}}' "$container"
 ```
 
-Dopo aver configurato il tunnel, verifica `https://api-gattolandia.gattogamer178.it/healthz` con `ok: true` e `simulated: false`, il redirect da `/admin/` al login e l’assenza di login simulati. Per ripristinare, ferma i container, usa l’immagine della revisione compatibile con il backup ed esegui il ripristino in un volume vuoto dedicato. Non riattivare invii o annunci prima della riconciliazione descritta sotto.
+Dopo aver configurato il tunnel, verifica `https://api-gattolandia.gattogamer178.it/healthz` con `ok: true` e `simulated: false`, il redirect da `/admin/` al login e l’assenza di login simulati. L’healthcheck Compose pretende `simulated: false`. Prima del tunnel ripeti la prova dall’interno del container:
+
+```sh
+docker compose -p gattolandia-community-nas --env-file backend/.env -f backend/compose.yml exec -T nas \
+  node -e "fetch('http://127.0.0.1:8780/healthz').then(r=>r.json()).then(console.log)"
+```
+
+Il volume si chiama `gattolandia-community-nas_gattolandia_data` e contiene SQLite, media e snapshot. Per un backup coerente ferma il progetto con `docker compose -p gattolandia-community-nas --env-file backend/.env -f backend/compose.yml --profile tunnel stop`, quindi archivia tutto il volume in una destinazione distinta e cifrata. Ad esempio, con NAS fermo, monta il volume in sola lettura nell’immagine NAS già presente e scrivi la copia da un terminale con accesso ristretto:
+
+```sh
+umask 077
+image="$(docker inspect --format '{{.Image}}' "$container")"
+docker run --rm --network none --read-only --user 0:0 \
+  --mount type=volume,source=gattolandia-community-nas_gattolandia_data,target=/backup,readonly \
+  --entrypoint tar "$image" -C /backup -czf - . > /percorso-backup/gattolandia.tar.gz
+tar -tzf /percorso-backup/gattolandia.tar.gz
+sha256sum /percorso-backup/gattolandia.tar.gz
+```
+
+Conserva anche la revisione dell’immagine e le copie protette di YAML e ambiente. Per provare il ripristino, verifica prima l’impronta dell’archivio e usa l’ID dell’immagine salvato durante il backup. Esegui da una shell amministrativa. Il comando iniziale rifiuta il riuso del volume della prova:
+
+```sh
+recovery=gattolandia-community-recovery_gattolandia_data
+if docker volume inspect "$recovery" >/dev/null 2>&1; then
+  echo "Scegli un nome di progetto di ripristino nuovo"; exit 1
+fi
+docker volume create "$recovery"
+docker run --rm -i --network none --read-only --user 0:0 \
+  --mount "type=volume,source=$recovery,target=/restore" \
+  --entrypoint tar "$image" --numeric-owner -C /restore -xzf - < /percorso-backup/gattolandia.tar.gz
+```
+
+Per avviare la copia, tagga l’immagine come `gattolandia-community-recovery-nas:latest` e usa lo stesso Compose con `-p gattolandia-community-recovery`, `--no-build`, config ed ambiente separati con integrazioni disabilitate e senza attivare il profilo tunnel. Controlla salute, integrità SQLite e riferimenti ai media prima di sostituire il volume operativo. Per il controllo SQLite monta la copia ripristinata in lettura e scrittura, perché il database in modalità WAL può dover ricreare il file SHM anche durante una lettura. Mantieni gli invii disattivati fino alla riconciliazione descritta sotto.
 
 ## Configurazione dei servizi
 

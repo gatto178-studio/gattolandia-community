@@ -6,6 +6,7 @@ from uuid import uuid4
 from urllib.parse import urlparse
 
 from playwright.sync_api import expect, sync_playwright
+from camera_ui import check_scene, travel
 
 BASE = os.environ.get("GATTO_TEST_BASE", "http://127.0.0.1:28780")
 STATIC = os.environ.get("GATTO_TEST_STATIC", "http://127.0.0.1:8800")
@@ -28,32 +29,6 @@ def fit(page):
 def scroll(page, top):
     page.evaluate("(top) => scrollTo({top, behavior:'instant'})", top)
     page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
-
-
-def check_hero(page, label):
-    start, distance = page.locator(".hero-sequence").evaluate(
-        "(s) => [s.offsetTop, s.offsetHeight - s.firstElementChild.offsetHeight]")
-    assert distance > 200
-    image = ".hero-island img"
-    results = {}
-    for direction, points in (("andata", (0, 25, 50, 75, 100)), ("ritorno", (75, 50, 25, 0))):
-        for point in points:
-            scroll(page, start + distance * point / 100)
-            page.wait_for_function(
-                """([selector, target]) => Math.abs(new DOMMatrixReadOnly(
-                    getComputedStyle(document.querySelector(selector)).transform).a - target) < .008""",
-                arg=[image, 1 + .28 * point / 100])
-            assert abs(page.locator(".hero").bounding_box()["y"]) <= 2
-            before = page.locator(image).evaluate("(e) => getComputedStyle(e).transform")
-            shot(page, f"{label}-{direction}-{point:03}")
-            after = page.locator(image).evaluate("(e) => getComputedStyle(e).transform")
-            assert before == after
-            if direction == "andata":
-                results[point] = before
-            else:
-                assert results[point] == before
-            print(f"{label} {direction} {point}% {before}", flush=True)
-    scroll(page, 0)
 
 
 def check_widths(story):
@@ -129,8 +104,8 @@ def public_ui(browser):
             page.keyboard.press("Escape")
             expect(page.get_by_role("button", name="Menu", exact=True)).to_have_attribute("aria-expanded", "false")
         else:
-            assert page.evaluate("CSS.supports('animation-timeline: view()')")
-            check_hero(page, "chromium")
+            check_scene(page, "chromium")
+            scroll(page, 0)
             page.locator("[data-home-map] .pin-4").focus()
             page.keyboard.press("Enter")
             expect(page.locator("[data-home-map] #tappa-4")).to_be_visible()
@@ -168,8 +143,7 @@ def public_ui(browser):
     page = context.new_page()
     check_connections(page, errors)
     page.goto(BASE + "/")
-    assert page.locator(".hero").evaluate("(el) => getComputedStyle(el).position") == "relative"
-    assert page.locator(".hero-island img").evaluate("(el) => getComputedStyle(el).transform") == "none"
+    assert travel(page, ".hero-sequence", .5)[0] > 0
     shot(page, "hero-movimento-ridotto")
     page.goto(BASE + "/roadmap.html")
     assert page.locator(".route-map .route").evaluate("(el) => getComputedStyle(el).animationName") == "none"
@@ -359,15 +333,11 @@ def gpu_ui(chromium, options):
         page = with_gpu_off.new_page(viewport={"width": 1440, "height": 920}, reduced_motion="no-preference")
         page.goto(BASE + PREFIX)
         expect(page.get_by_role("heading", name="Un mondo da costruire insieme")).to_be_visible()
-        check_hero(page, "gpu-disabilitata")
+        check_scene(page, "gpu-disabilitata")
         page.set_viewport_size({"width": 360, "height": 800})
         page.reload()
         fit(page)
-        assert page.locator(".hero").evaluate("(e) => getComputedStyle(e).position") == "relative"
-        image = page.locator(".hero-island img")
-        before = image.evaluate("(e) => getComputedStyle(e).transform")
-        scroll(page, 220)
-        page.wait_for_function("(before) => getComputedStyle(document.querySelector('.hero-island img')).transform !== before", arg=before)
+        assert travel(page, ".hero-sequence", .5)[0] > 0
         shot(page, "home-mobile-gpu-disabilitata")
         print("Sequenza verificata in Chromium con --disable-gpu")
     finally:

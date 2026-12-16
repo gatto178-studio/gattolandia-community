@@ -7,3 +7,7 @@ backend/config.yml
 backend/.env*
 **/*.log
 **/*.sqlite*
+tools
+assets/*.png
+!assets/gattolandia-icon-16.png
+!assets/gattolandia-icon-32.png

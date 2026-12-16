@@ -7,7 +7,10 @@ import { hash } from "./security.mjs";
 
 export const siteRoot = new URL("../../", import.meta.url);
 export const pages = Object.freeze(["index.html", "mondo.html", "roadmap.html", "diario.html", "galleria.html", "chi-siamo.html", "collabora.html", "privacy.html", "segui.html"]);
+const atlasFrames = (name, count) => Array.from({ length: count }, (_, n) =>
+  `assets/atlante/${name}-${String(n).padStart(3, "0")}.webp`);
 export const publicFiles = Object.freeze([
+  "assets/js/atlante.js", ...atlasFrames("isola", 64), ...atlasFrames("mondo", 24),
   ...pages, ".nojekyll", "robots.txt", "sitemap.xml",
   "assets/css/site.css", "assets/js/site.js", "assets/js/forms.js",
   "assets/gattolandia-simbolo.webp", "assets/gattolandia-icon-16.png", "assets/gattolandia-icon-32.png", "assets/icons.svg", "assets/LICENSE-Lucide.txt", "assets/hero.webp", "assets/hero-small.webp",

@@ -514,43 +514,41 @@ figcaption { color: var(--muted); font-size: .79rem; }
   .diary-feature, .diary-archive { grid-template-columns: minmax(0, 1fr); }
 }
 
+/* The camera uses prerendered frames. Its sticky geometry also applies
+   when Windows or the browser requests reduced motion. */
+.camera-ready {
+  --camera-run: clamp(24rem, 75svh, 42rem);
+}
+.camera-ready::after {
+  content: "";
+  display: block;
+  height: var(--camera-run);
+}
+.camera-ready > [data-camera-view] { position: sticky; top: 0; }
+.hero-island img {
+  width: 100%;
+  border-radius: .55rem;
+  mask-image: radial-gradient(ellipse 75% 75% at 50% 50%, #000 48%, transparent 98%);
+  filter: none;
+}
+.world-camera {
+  align-self: stretch;
+  min-width: 0;
+}
+.world-camera.camera-ready { --camera-run: clamp(9rem, 28svh, 15rem); }
+.world-camera.camera-ready > [data-camera-view] { top: clamp(0px, 13svh, 7rem); }
+.world-camera .editorial-image img { aspect-ratio: 5 / 4; }
+.chapter-world { align-items: start; }
+.chapter-world > .prose { align-self: start; padding-block-start: clamp(0rem, 4vw, 3rem); }
+
+@media (max-width: 43rem) {
+  .hero-sequence.camera-ready { --camera-run: clamp(21rem, 68svh, 32rem); }
+  .hero-sequence.camera-ready > [data-camera-view] { top: min(0px, calc(100svh - 44rem)); }
+  .hero-grid { padding-block-end: 3.8rem; }
+  .hero-island { max-width: 100%; }
+}
+
 @media (prefers-reduced-motion: no-preference) {
-  @media (min-width: 43.001rem) and (min-height: 38rem) {
-    .hero-sequence {
-      --scene-extra: clamp(14rem, 42svh, 25rem);
-      view-timeline: --island-scene block;
-      view-timeline-inset: 0 calc(100% - 1px);
-    }
-    .hero-sequence::after { content: ""; display: block; height: var(--scene-extra); }
-    .hero { position: sticky; top: 0; overflow: clip; }
-    .hero-grid { min-height: min(49rem, 92svh); }
-    .hero-island img { max-width: min(100%, 66svh); }
-    @supports (animation-timeline: view()) and (animation-range: contain 0px contain 1px) {
-      .hero-island img, .hero-island::before, .hero-copy > :is(.eyebrow, .wordmark) {
-        animation-duration: auto;
-        animation-fill-mode: both;
-        animation-timing-function: linear;
-        animation-timeline: --island-scene;
-        animation-range: contain 0px contain var(--scene-extra);
-      }
-      .hero-island img { animation-name: island-approach; }
-      .hero-island::before { animation-name: fog-opening; }
-      .hero-copy > :is(.eyebrow, .wordmark) { animation-name: copy-yield; }
-    }
-    @supports not ((animation-timeline: view()) and (animation-range: contain 0px contain 1px)) {
-      .hero-sequence:not(.scene-banded)::after { display: none; }
-      .hero-island img, .hero-island::before, .hero-copy > :is(.eyebrow, .wordmark) {
-        transition: transform 170ms, opacity 170ms;
-      }
-      .scene-quarter { --approach: 1.07; --shift: -2%; --fog-opacity: .8; --copy-opacity: .88; }
-      .scene-half { --approach: 1.14; --shift: -4%; --fog-opacity: .6; --copy-opacity: .76; }
-      .scene-three-quarters { --approach: 1.21; --shift: -6%; --fog-opacity: .4; --copy-opacity: .64; }
-      .scene-end { --approach: 1.28; --shift: -8%; --fog-opacity: .2; --copy-opacity: .52; }
-      .scene-banded .hero-island img { transform: translateX(var(--shift, 0%)) scale(var(--approach, 1)); }
-      .scene-banded .hero-island::before { opacity: var(--fog-opacity, 1); }
-      .scene-banded .hero-copy > :is(.eyebrow, .wordmark) { opacity: var(--copy-opacity, 1); }
-    }
-  }
   @supports (animation-timeline: view()) {
     .route-map { view-timeline: --route-view block; }
     .roadmap[data-ready] .route-map .route {
@@ -558,29 +556,9 @@ figcaption { color: var(--muted); font-size: .79rem; }
       animation-timeline: --route-view;
       animation-range: cover 28% cover 66%;
     }
-    .world-expansion img {
-      animation: world-expansion linear both;
-      animation-timeline: view();
-      animation-range: entry 0% cover 50%;
-    }
-    @media (max-width: 43rem), (max-height: 37.999rem) {
-      .hero-sequence {
-        view-timeline: --mobile-island block;
-        view-timeline-inset: 0 calc(100% - 1px);
-      }
-      .hero-island img {
-        animation: world-expansion linear both;
-        animation-timeline: --mobile-island;
-        animation-range: contain -4rem contain 18rem;
-      }
-    }
   }
 }
 
-@keyframes island-approach { to { transform: translateX(-8%) scale(1.28); } }
-@keyframes fog-opening { to { opacity: .2; transform: scale(1.46); } }
-@keyframes copy-yield { to { opacity: .52; transform: translateX(-.6rem); } }
-@keyframes world-expansion { from { transform: scale(.93); } to { transform: none; } }
 @keyframes route-draw { from { stroke-dashoffset: 100; } }
 
 .community-form fieldset { display: grid; gap: .9rem; padding: 0; border: 0; min-width: 0; margin: 0; }
