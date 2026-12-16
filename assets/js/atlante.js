@@ -7,12 +7,14 @@ const cameras = [...document.querySelectorAll("[data-camera]")].map((section) =>
   const first = reverse ? last : 0;
   const decoded = new Map();
   const unavailable = new Set();
-  let active;
+  const loading = new Map();
   let desired = first;
   let visible = first;
+  let direction = reverse ? -1 : 1;
 
   section.classList.add("camera-ready");
   section.dataset.frame = String(first);
+  section.dataset.requested = String(first);
 
   function frameURL(index) {
     return poster.replace(/-\d{3}\.webp$/, "-" + String(index).padStart(3, "0") + ".webp");
@@ -25,9 +27,22 @@ const cameras = [...document.querySelectorAll("[data-camera]")].map((section) =>
     section.dataset.frame = String(index);
   }
 
+  function remember(index, frame) {
+    decoded.delete(index);
+    decoded.set(index, frame);
+    while (decoded.size > 12) {
+      const oldest = decoded.keys().next().value;
+      if (oldest === desired || oldest === visible) {
+        const keep = decoded.get(oldest);
+        decoded.delete(oldest);
+        decoded.set(oldest, keep);
+      } else decoded.delete(oldest);
+    }
+  }
+
   async function load(index) {
-    active = index;
     const frame = new Image();
+    loading.set(index, frame);
     try {
       await new Promise((resolve, reject) => {
         frame.onload = resolve;
@@ -36,22 +51,42 @@ const cameras = [...document.querySelectorAll("[data-camera]")].map((section) =>
       });
       // Some WebKit versions reject decode() for a loaded off-screen image.
       if (frame.decode) await frame.decode().catch(() => {});
-      decoded.set(index, frame);
-      if (decoded.size > 12) decoded.delete(decoded.keys().next().value);
+      if (frame.cancelled) return;
+      remember(index, frame);
       show(index, frame.src);
     } catch {
-      unavailable.add(index);
+      if (!frame.cancelled) unavailable.add(index);
     } finally {
-      active = undefined;
-      requestFrame();
+      if (loading.get(index) === frame) loading.delete(index);
+      schedule();
     }
   }
 
-  function requestFrame() {
-    if (desired === visible || unavailable.has(desired)) return;
+  function schedule() {
     if (desired === first) show(first, poster);
     else if (decoded.has(desired)) show(desired, decoded.get(desired).src);
-    else if (active === undefined) void load(desired);
+
+    const wanted = [];
+    for (let offset = 0; offset <= 4; offset += 1) {
+      const index = desired + direction * offset;
+      if (index >= 0 && index <= last) wanted.push(index);
+    }
+    const nearby = new Set(wanted);
+    for (const [index, frame] of loading) {
+      if (!nearby.has(index)) {
+        frame.cancelled = true;
+        frame.onload = null;
+        frame.onerror = null;
+        frame.removeAttribute("src");
+        loading.delete(index);
+      }
+    }
+    for (const index of wanted) {
+      if (loading.size >= 5) break;
+      if (!decoded.has(index) && !unavailable.has(index) && !loading.has(index)) {
+        void load(index);
+      }
+    }
   }
 
   return () => {
@@ -61,8 +96,11 @@ const cameras = [...document.querySelectorAll("[data-camera]")].map((section) =>
     if (distance <= 0 || bounds.bottom < 0 || bounds.top >= innerHeight) return;
     const progress = (top - bounds.top) / distance;
     const index = Math.max(0, Math.min(last, Math.round(progress * last)));
-    desired = reverse ? last - index : index;
-    requestFrame();
+    const next = reverse ? last - index : index;
+    if (next !== desired) direction = Math.sign(next - desired);
+    desired = next;
+    section.dataset.requested = String(desired);
+    schedule();
   };
 });
 
