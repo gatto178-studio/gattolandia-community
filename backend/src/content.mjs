@@ -11,6 +11,7 @@ const atlasFrames = (name, count) => Array.from({ length: count }, (_, n) =>
   `assets/atlante/${name}-${String(n).padStart(3, "0")}.webp`);
 export const publicFiles = Object.freeze([
   "assets/js/atlante.js", ...atlasFrames("isola", 64), ...atlasFrames("mondo", 24),
+  "assets/atlante/01-isola-oro.webp", "assets/atlante/02-sezione-carsica.webp",
   ...pages, ".nojekyll", "robots.txt", "sitemap.xml",
   "assets/css/site.css", "assets/js/site.js", "assets/js/forms.js",
   "assets/gattolandia-simbolo.webp", "assets/gattolandia-icon-16.png", "assets/gattolandia-icon-32.png", "assets/icons.svg", "assets/LICENSE-Lucide.txt", "assets/hero.webp", "assets/hero-small.webp",

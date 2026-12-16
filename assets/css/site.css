@@ -255,7 +255,7 @@ h3 { font-size: clamp(1.3rem, 2.35vw, 2.25rem); font-weight: 710; }
 }
 
 figcaption { color: var(--muted); font-size: .79rem; }
-.hero-island figcaption { position: absolute; inset: auto 0 -.72rem; text-align: center; }
+.hero-island figcaption { position: static; margin-block-start: .45rem; text-align: center; }
 
 .down-link {
   display: grid;
@@ -386,8 +386,7 @@ figcaption { color: var(--muted); font-size: .79rem; }
 .pin-4 { --pin-x: 70%; --pin-y: 50%; }
 .pin-5 { --pin-x: 87.5%; --pin-y: 25.8333%; }
 .pin:hover { color: var(--amber); }
-.pin[aria-current="location"] { color: var(--deep); background: var(--amber); }
-.pin[aria-current="location"] { box-shadow: 0 0 0 .28rem var(--shade), 0 0 1.15rem var(--amber); }
+
 .stage-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding-bottom: 1rem; margin-bottom: 1.15rem; border-bottom: 1px solid var(--gold-line); }
 .stage-counter { display: grid; place-items: center; min-width: 3.15rem; min-height: 2.75rem; background: var(--amber); color: var(--deep); font: 800 1.45rem/1 var(--display); }
 .stage-controls { display: flex; gap: .55rem; }
@@ -469,7 +468,7 @@ figcaption { color: var(--muted); font-size: .79rem; }
 .map-legend li::before { content: ""; width: .65rem; aspect-ratio: 1; background: var(--amber); border-radius: 50%; }
 .map-legend .future::before { background: var(--water); }
 .pin-future { border-color: var(--water); }
-.pin-future[aria-current="location"] { background: var(--water); box-shadow: 0 0 0 .28rem var(--shade), 0 0 1.15rem var(--water); }
+
 .route-map .route-under { stroke: var(--gold-line); stroke-opacity: .55; stroke-width: 2; stroke-dasharray: 2 5; }
 .route-map .route { stroke-dasharray: 100; stroke-dashoffset: 0; }
 .roadmap[data-ready] .route-map .route { animation: none; }
@@ -527,6 +526,56 @@ figcaption { color: var(--muted); font-size: .79rem; }
 .hero-copy { align-self: start; padding-block-start: clamp(0rem, 5vw, 4rem); }
 .hero-camera, .world-camera { min-width: 0; }
 .hero-island img { width: 100%; }
+/* The transparent concept layers share the horizon and the tower as anchors. */
+.hero-cutaway-art {
+  position: absolute;
+  inset: 0 0 auto;
+  aspect-ratio: 5 / 4;
+  pointer-events: none;
+  isolation: isolate;
+}
+.cutaway-layer {
+  position: absolute;
+  inset: 0;
+  mix-blend-mode: plus-lighter;
+}
+.hero-island .hero-cutaway-art img {
+  position: absolute;
+  height: auto;
+  margin: 0;
+  filter: none;
+}
+.hero-island [data-cutaway-surface] { width: 78%; inset: 0 auto auto 11%; }
+.hero-island [data-cutaway-cave] { width: 85%; inset: 3% auto auto 7.5%; }
+.cutaway-surface { opacity: var(--surface-opacity, 0); }
+.cutaway-cave { opacity: var(--cave-opacity, 0); }
+/* Reveal from the cave floor upward. The narrow blend avoids doubling the peaks and tower. */
+.hero-camera[data-cutaway^="blend-"] .hero-cutaway-art {
+  --seam: calc(107% - var(--cave-opacity) * 114%);
+  --seam-start: calc(var(--seam) - 5%);
+  --seam-end: calc(var(--seam) + 5%);
+}
+.hero-camera[data-cutaway^="blend-"] .cutaway-surface {
+  opacity: 1;
+  mask-image: linear-gradient(#000 var(--seam-start), transparent var(--seam-end));
+}
+.hero-camera[data-cutaway^="blend-"] .cutaway-cave {
+  opacity: 1;
+  mask-image: linear-gradient(transparent var(--seam-start), #000 var(--seam-end));
+}
+.hero-camera[data-cutaway] [data-camera-image] { opacity: var(--frame-opacity, 0); }
+.hero-camera[data-cutaway="entry-1"] { --frame-opacity: .75; --surface-opacity: .25; }
+.hero-camera[data-cutaway="entry-2"] { --frame-opacity: .5; --surface-opacity: .5; }
+.hero-camera[data-cutaway="entry-3"] { --frame-opacity: .25; --surface-opacity: .75; }
+.hero-camera[data-cutaway="surface"] { --surface-opacity: 1; }
+.hero-camera[data-cutaway="blend-1"] { --surface-opacity: .875; --cave-opacity: .125; }
+.hero-camera[data-cutaway="blend-2"] { --surface-opacity: .75; --cave-opacity: .25; }
+.hero-camera[data-cutaway="blend-3"] { --surface-opacity: .625; --cave-opacity: .375; }
+.hero-camera[data-cutaway="blend-4"] { --surface-opacity: .5; --cave-opacity: .5; }
+.hero-camera[data-cutaway="blend-5"] { --surface-opacity: .375; --cave-opacity: .625; }
+.hero-camera[data-cutaway="blend-6"] { --surface-opacity: .25; --cave-opacity: .75; }
+.hero-camera[data-cutaway="blend-7"] { --surface-opacity: .125; --cave-opacity: .875; }
+.hero-camera[data-cutaway="cave"] { --cave-opacity: 1; }
 .world-camera.camera-ready { --camera-run: 14rem; }
 .world-camera .editorial-image img { aspect-ratio: 5 / 4; }
 .chapter-world { align-items: start; }
@@ -536,6 +585,15 @@ figcaption { color: var(--muted); font-size: .79rem; }
   .hero-camera.camera-ready { --camera-run: clamp(15rem, 78vw, 22rem); }
   .hero-grid { padding-block-end: 3.8rem; }
   .hero-island { max-width: 100%; }
+}
+
+@media (min-width: 64.01rem) {
+  .hero-sequence .hero-grid {
+    width: min(calc(100% - var(--gutter) * 2), 150rem);
+    max-width: none;
+    grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr);
+    padding-block-end: 2rem;
+  }
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -584,7 +642,16 @@ figcaption { color: var(--muted); font-size: .79rem; }
 .weekly-source p:not(.eyebrow) { max-width: 66ch; }
 .weekly-source .weekly-date { margin-block: .5rem; color: var(--muted); font-size: .9rem; }
 .weekly-panel .weekly-source { width: auto; margin: 0; padding: 0 0 .4rem; }
-.pin-current { outline: 1px dashed var(--amber); outline-offset: 3px; }
+.pin-current { color: var(--deep); background: var(--amber); }
+.pin-current:hover { color: var(--deep); text-decoration: underline; }
+.pin-marker { margin-inline-start: .12em; font-size: .72em; }
+.pin[aria-current="location"], .pin:focus-visible { outline: 3px solid var(--ivory); outline-offset: 2px; z-index: 1; }
+.map-legend .legend-current::before { content: none; }
+.map-legend .legend-selected::before { background: transparent; border: 2px solid var(--ivory); }
+.stage-status { color: var(--muted); font-size: .84rem; }
+.stage-status:empty { display: none; }
+.stage { scroll-margin-block: 1rem; }
+.stage:focus { outline: 2px solid var(--ivory); outline-offset: .35rem; }
 .participation { border-top: 1px solid var(--line); background: linear-gradient(135deg, var(--surface), var(--deep)); }
 .participation-grid { margin-top: 1.65rem; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
 .participation-grid article { border-top: 1px solid var(--line); padding-block-start: 1rem; }
@@ -607,7 +674,6 @@ figcaption { color: var(--muted); font-size: .79rem; }
 }
 
 .brand img.nav-symbol { width: clamp(2rem, 3vw, 2.65rem); }
-.hero-copy .wordmark { width: min(100%, 28rem); }
 .hero .contours { opacity: .56; }
 .home-diary { border-top: 1px solid var(--line); }
 .home-diary > p { margin-block: .7rem; }
@@ -639,3 +705,35 @@ figcaption { color: var(--muted); font-size: .79rem; }
   cursor: pointer;
 }
 .map-overview[aria-disabled="true"] { color: var(--muted); cursor: default; }
+
+.hero-lead { max-width: 39ch; margin-block-start: .8rem; }
+.hero-scroll-hint { display: none; color: var(--ivory); margin-block-start: .3rem; }
+.camera-ready .hero-scroll-hint { display: block; }
+.hero-scroll-hint::after { content: " ↓"; }
+.hero-sequence .down-link { inset-block-end: .1rem; }
+.world-story { grid-template-columns: minmax(0, 1fr); gap: 1.3rem; }
+.world-story > .prose { padding-block-start: 0; }
+.world-story .world-camera { width: min(100%, 66rem, max(24rem, 104svh)); margin-inline: auto; }
+.world-story .editorial-image img { object-fit: contain; }
+.site-nav .nav-secondary:not([aria-current]) { color: var(--muted); font-weight: 550; }
+.concept-gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: var(--gap); margin-block-start: 1rem; }
+.concept-gallery figure { margin: 0; }
+.concept-gallery img { width: 100%; aspect-ratio: 5 / 4; height: auto; object-fit: contain; background: var(--deep); border: 1px solid var(--line); border-radius: .65rem; }
+.concept-gallery figcaption { margin-block-start: .55rem; }
+:is([href], button) { overflow-wrap: anywhere; }
+
+@media (min-width: 64.01rem) {
+  .hero-sequence .hero-grid { column-gap: var(--gap); padding-block-start: clamp(1rem, 3svh, 2rem); }
+  .hero-sequence .hero-copy { position: sticky; top: .75rem; padding-block-start: clamp(0rem, 6svh, 4rem); }
+  .hero-sequence .hero-island { width: min(100%, max(24rem, 103svh)); margin-inline: auto; }
+}
+@media (max-width: 52rem) {
+  .site-nav > a { display: inline-flex; align-items: center; min-height: 2.75rem; }
+}
+@media (max-height: 32rem) and (min-width: 43.01rem) {
+  .hero-sequence .hero-island { width: min(100%, 95svh); margin-inline: auto; }
+  .hero-sequence .hero-grid { padding-block-start: 1rem; }
+  .hero-sequence .hero-copy { position: relative; top: auto; padding-block-start: 0; }
+  .hero-sequence h1 { font-size: clamp(2.4rem, 5vw, 3.9rem); }
+  .world-story .world-camera { width: min(100%, 102svh); }
+}

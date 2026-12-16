@@ -18,7 +18,6 @@
   <link rel="icon" href="assets/gattolandia-icon-16.png" type="image/png" sizes="16x16">
   <link rel="stylesheet" href="assets/css/site.css">
   <script src="assets/js/site.js" defer></script>
-  <script src="assets/js/forms.js" defer></script>
 </head>
 <body>
   <a class="skip" href="#contenuto">Vai al contenuto</a>
@@ -30,7 +29,13 @@
       </a>
       <button class="menu-toggle" type="button" aria-controls="menu" aria-expanded="false" hidden>Menu <span class="menu-icon" aria-hidden="true"></span></button>
       <nav class="site-nav" id="menu" aria-label="Navigazione principale">
-        <a href="mondo.html">Il mondo</a><a href="roadmap.html">Roadmap</a><a href="diario.html">Diario</a><a href="galleria.html">Galleria</a><a href="chi-siamo.html">Chi siamo</a><a href="collabora.html" aria-current="page" class="nav-cta">Collabora</a>
+        <a href="mondo.html">Il mondo</a>
+        <a href="roadmap.html">Roadmap</a>
+        <a href="collabora.html" aria-current="page" class="nav-cta">Collabora</a>
+        <a href="segui.html">Segui</a>
+        <a href="chi-siamo.html">Chi siamo</a>
+        <a class="nav-secondary" href="diario.html">Diario</a>
+        <a class="nav-secondary" href="galleria.html">Galleria</a>
       </nav>
     </div>
   </header>
@@ -85,7 +90,9 @@
       <div class="split content-rule">
         <section class="prose">
           <h2>Candidatura</h2>
-          <p>Indica come vorresti contribuire. Il nome utente Discord è il recapito per un eventuale seguito.</p>
+          <p><strong>Candidature non ancora aperte.</strong> Puoi consultare i requisiti e usare i contatti per domande sul progetto.</p>
+          <!-- Quando il servizio sarà aperto, rimuovere template e ripristinare forms.js. -->
+          <template>
           <form class="community-form" data-form="application">
             <fieldset disabled>
               <legend class="sr-only">Dati della candidatura</legend>
@@ -102,10 +109,13 @@
             </fieldset>
             <p class="form-status" role="status">Attiva JavaScript per utilizzare il modulo.</p>
           </form>
+          </template>
         </section>
         <section class="prose" id="suggerimenti">
           <h2>Suggerimenti</h2>
-          <p>Titolo, testo e nickname facoltativo possono essere inoltrati al canale Discord dedicato e alla repository privata. Evita recapiti e altri dati personali.</p>
+          <p><strong>Suggerimenti via sito non ancora aperti.</strong> Per domande e informazioni trovi i riferimenti qui sotto.</p>
+          <!-- Quando il servizio sarà aperto, rimuovere template e ripristinare forms.js. -->
+          <template>
           <form class="community-form" data-form="suggestion">
             <fieldset disabled>
               <legend class="sr-only">Dati del suggerimento</legend>
@@ -117,6 +127,7 @@
             </fieldset>
             <p class="form-status" role="status">Attiva JavaScript per utilizzare il modulo.</p>
           </form>
+          </template>
           <p>Leggi come vengono gestiti gli invii nella <a href="privacy.html">pagina Privacy</a>.</p>
         </section>
       </div>

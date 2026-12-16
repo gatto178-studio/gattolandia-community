@@ -8,6 +8,8 @@ const cameras = [...document.querySelectorAll("[data-camera]")].map((section) =>
   const decoded = new Map();
   const unavailable = new Set();
   const loading = new Map();
+  const cutaway = [...section.querySelectorAll(".hero-cutaway-art img")];
+  let cutawayReady = false;
   let desired = first;
   let visible = first;
   let direction = reverse ? -1 : 1;
@@ -18,6 +20,25 @@ const cameras = [...document.querySelectorAll("[data-camera]")].map((section) =>
 
   function frameURL(index) {
     return poster.replace(/-\d{3}\.webp$/, "-" + String(index).padStart(3, "0") + ".webp");
+  }
+
+  function updateHeroCutaway(index) {
+    if (!cutawayReady) return;
+    if (index < 12) delete section.dataset.cutaway;
+    else if (index < 15) section.dataset.cutaway = "entry-" + (index - 11);
+    else if (index < 34) section.dataset.cutaway = "surface";
+    else if (index < 41) section.dataset.cutaway = "blend-" + (index - 33);
+    else section.dataset.cutaway = "cave";
+  }
+
+  if (cutaway.length) {
+    Promise.all(cutaway.map(async (layer) => {
+      layer.src = layer.dataset.src;
+      await layer.decode();
+    })).then(() => {
+      cutawayReady = true;
+      updateHeroCutaway(desired);
+    }).catch(() => { /* Keep the original frame sequence if either concept fails. */ });
   }
 
   function show(index, url) {
@@ -100,6 +121,7 @@ const cameras = [...document.querySelectorAll("[data-camera]")].map((section) =>
     if (next !== desired) direction = Math.sign(next - desired);
     desired = next;
     section.dataset.requested = String(desired);
+    updateHeroCutaway(desired);
     schedule();
   };
 });

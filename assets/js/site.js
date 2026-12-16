@@ -27,18 +27,22 @@ function enableRoadmap(roadmap) {
   const status = roadmap.querySelector("[data-stage-status]");
   const map = roadmap.querySelector(".route-map");
   const overview = roadmap.querySelector("[data-map-overview]");
-  const zoomEnabled = !roadmap.closest("[data-home-map]");
   let selected = 0;
 
   function mapPoint(index) {
-    if (!zoomEnabled) return;
     if (index < 0) delete map.dataset.mapPoint;
     else map.dataset.mapPoint = String(index + 1);
     overview.setAttribute("aria-disabled", String(index < 0));
   }
 
-  overview.hidden = !zoomEnabled;
-  overview.addEventListener("click", () => mapPoint(-1));
+  overview.hidden = false;
+  overview.addEventListener("click", () => {
+    if (overview.getAttribute("aria-disabled") === "true") return;
+    if (stages.some((stage) => "#" + stage.id === location.hash)) {
+      history.pushState(null, "", location.pathname + location.search);
+    }
+    syncHash();
+  });
   map.addEventListener("focusin", (event) => {
     if (map.dataset.mapPoint && event.target.hash !== "#" + stages[selected].id) mapPoint(-1);
   });
@@ -58,9 +62,10 @@ function enableRoadmap(roadmap) {
     controls[0].setAttribute("aria-disabled", String(index === 0));
     controls[1].setAttribute("aria-disabled", String(index === stages.length - 1));
     counter.textContent = String(index + 1).padStart(2, "0");
-    if (announce) {
-      status.textContent = stage.querySelector("h2").textContent + ". " + stage.querySelector(".eyebrow").textContent;
-    }
+    const title = stage.querySelector("h2").textContent;
+    const label = location.hash === current ? "Selezionata" : "In evidenza";
+    const message = label + " · " + title;
+    if (announce || status.textContent !== message) status.textContent = message;
   }
 
   function syncHash() {
@@ -85,7 +90,13 @@ function enableRoadmap(roadmap) {
       }
       event.preventDefault();
       openStage(stages.findIndex((stage) => "#" + stage.id === link.hash));
-      stages[selected].focus({ preventScroll: true });
+      const detail = stages[selected];
+      detail.focus({ preventScroll: true });
+      const title = detail.querySelector("h2");
+      const bounds = title.getBoundingClientRect();
+      if (bounds.top < 0 || bounds.bottom > innerHeight * .74) {
+        title.scrollIntoView({ block: "center" });
+      }
     });
   });
 
@@ -101,6 +112,7 @@ function enableRoadmap(roadmap) {
   roadmap.dataset.ready = "";
   toolbar.hidden = false;
   window.addEventListener("hashchange", syncHash);
+  window.addEventListener("popstate", syncHash);
 }
 
 const roadmap = document.querySelector("[data-roadmap]");
