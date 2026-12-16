@@ -1,0 +1,64 @@
+name: Segnala un bug del sito
+description: Segnala un problema della vetrina pubblica di Gattolandia.
+title: '[Bug sito] '
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Cerca prima tra le issue esistenti. Usa questo modulo per il sito pubblico, non per il server Minecraft o per Studio.
+        La segnalazione e gli allegati sono pubblici: oscura nomi, email, token e altri dati personali.
+  - type: input
+    id: page
+    attributes:
+      label: Pagina interessata
+      description: Indica il link pubblico o il nome della pagina. Rimuovi eventuali parametri privati dall’URL.
+      placeholder: Es. Roadmap, tappa 4
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: Problema in breve
+      description: Che cosa succede e che cosa ti aspettavi invece?
+      placeholder: Es. Tocco una tappa, ma non vedo il dettaglio. Mi aspettavo di vedere il pannello della tappa.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Passaggi per riprodurlo
+      description: Scrivi le azioni in ordine. Se succede solo a volte, indica quando.
+      placeholder: |
+        1. Apro la pagina Roadmap.
+        2. Scorro fino alla mappa.
+        3. Tocco la tappa 4.
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Dispositivo
+      placeholder: Es. iPhone 15, Galaxy S24, PC portatile
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Sistema operativo
+      description: Aggiungi la versione se la conosci.
+      placeholder: Es. iOS 18, Windows 11, Android 16
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser
+      description: Aggiungi la versione se la conosci.
+      placeholder: Es. Safari, Brave, Firefox, Chrome
+    validations:
+      required: true
+  - type: textarea
+    id: attachments
+    attributes:
+      label: Screenshot o video (facoltativo)
+      description: Trascina o incolla uno screenshot, allega un breve video o inserisci un link. Oscura i dati personali.
