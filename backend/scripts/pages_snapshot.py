@@ -20,7 +20,7 @@ PAGES = {
     "assets/gatto-personale.webp", "assets/studio.webp",
     "assets/fonts/Sora.ttf", "assets/fonts/Manrope.ttf", "assets/fonts/OFL-Sora.txt", "assets/fonts/OFL-Manrope.txt",
 }
-PAGES.add("assets/js/atlante.js")
+PAGES.update({"assets/js/atlante.js", "assets/atlante/01-isola-oro.webp", "assets/atlante/02-sezione-carsica.webp"})
 for shot, count in (("isola", 64), ("mondo", 24)):
     PAGES.update(f"assets/atlante/{shot}-{frame:03}.webp" for frame in range(count))
 

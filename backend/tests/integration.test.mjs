@@ -291,6 +291,28 @@ test("profilo senza integrazioni: invii e dispatch disabilitati", async () => {
   } finally { await service.stop(); }
 });
 
+test("stato pubblico e moduli separati, con origine esatta", async () => {
+  const data = await mkdtemp(join(work, "public-gates-"));
+  const service = await start(localConfig({
+    data, publish: false, newsletter: false, formKinds: { application: false, suggestion: true },
+  }));
+  try {
+    const client = api(service);
+    const status = await client("/api/public/availability");
+    assert.equal(status.status, 200);
+    assert.deepEqual(status.value, { simulated: true, newsletter: false, application: false, suggestion: true });
+    assert.equal(status.headers.get("access-control-allow-origin"), service.base);
+    assert.match(status.headers.get("vary"), /Origin/i);
+    assert.equal(status.headers.get("cache-control"), "no-store");
+    const denied = await client("/api/public/availability", { headers: { Origin: "https://example.invalid" } });
+    assert.equal(denied.status, 403);
+    assert.equal(denied.headers.get("access-control-allow-origin"), null);
+    assert.equal((await client("/api/forms/application")).status, 503);
+    assert.equal((await client("/api/forms/suggestion")).status, 200);
+    assert.equal((await client("/api/follower")).status, 503);
+  } finally { await service.stop(); }
+});
+
 test("accessi Studio e annunci con consenso verificato", async (t) => {
   const temp = await mkdtemp(join(work, "newsletter-"));
   const config = localConfig({ data: temp, tick: 40 });

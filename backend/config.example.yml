@@ -13,6 +13,9 @@ github:
 integrations:
   oauth: false
   forms: false
+  # Con forms attivo, abilita separatamente i due moduli.
+  applications: false
+  suggestions: false
   pages: false
   newsletter: false
 privacy:

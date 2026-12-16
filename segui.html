@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Leggi il Diario e scegli se ricevere gli annunci di Gattolandia su Discord.">
-  <title>Segui gli aggiornamenti · Gattolandia</title>
+  <meta name="description" content="Leggi l’ultimo progresso, la prossima verifica e lo stato delle iscrizioni agli annunci Discord.">
+  <title>Aggiornamenti di sviluppo · Gattolandia</title>
   <link rel="canonical" href="https://gattolandia.gattogamer178.it/segui.html">
   <meta property="og:type" content="website">
   <meta property="og:locale" content="it_IT">
   <meta property="og:site_name" content="Gattolandia">
-  <meta property="og:title" content="Segui gli aggiornamenti · Gattolandia">
-  <meta property="og:description" content="Leggi il Diario e scegli se ricevere gli annunci di Gattolandia su Discord.">
+  <meta property="og:title" content="Aggiornamenti di sviluppo · Gattolandia">
+  <meta property="og:description" content="Leggi l’ultimo progresso, la prossima verifica e lo stato delle iscrizioni agli annunci Discord.">
   <meta property="og:url" content="https://gattolandia.gattogamer178.it/segui.html">
   <meta property="og:image" content="https://gattolandia.gattogamer178.it/assets/hero.webp">
   <meta property="og:image:alt" content="Illustrazione concettuale dell’isola di Gattolandia">
@@ -18,6 +18,7 @@
   <link rel="icon" href="assets/gattolandia-icon-16.png" type="image/png" sizes="16x16">
   <link rel="stylesheet" href="assets/css/site.css">
   <script src="assets/js/site.js" defer></script>
+  <script src="assets/js/forms.js" defer></script>
 </head>
 <body>
   <a class="skip" href="#contenuto">Vai al contenuto</a>
@@ -31,8 +32,8 @@
       <nav class="site-nav" id="menu" aria-label="Navigazione principale">
         <a href="mondo.html">Il mondo</a>
         <a href="roadmap.html">Roadmap</a>
+        <a href="segui.html" aria-current="page">Aggiornamenti</a>
         <a href="collabora.html" class="nav-cta">Collabora</a>
-        <a href="segui.html" aria-current="page">Segui</a>
         <a href="chi-siamo.html">Chi siamo</a>
         <a class="nav-secondary" href="diario.html">Diario</a>
         <a class="nav-secondary" href="galleria.html">Galleria</a>
@@ -61,26 +62,22 @@
 </svg>
       <div class="shell">
         <p class="eyebrow">Diario e Discord</p>
-        <h1>Segui gli aggiornamenti</h1>
-        <p class="lead">Iscrizioni non ancora aperte. Puoi seguire il progetto attraverso la Roadmap e il Diario.</p>
+        <h1>Aggiornamenti</h1>
+        <p class="lead">Le ultime prove del progetto e ciò che vogliamo verificare prima di passare all’alpha.</p>
       </div>
     </header>
-    <div class="shell page-body split">
-      <section class="prose">
-        <h2>Leggi il Diario</h2>
-        <p>Consulta la fase attuale e le prossime verifiche nella Roadmap. Gli articoli saranno raccolti nel Diario.</p>
-        <a class="button primary" href="roadmap.html">Apri la roadmap</a>
-        <a class="button outline" href="diario.html">Vai al Diario</a>
+    <div class="shell page-body split updates-layout">
+      <section class="prose" id="ultimo" aria-labelledby="ultimo-titolo">
+        <h2 id="ultimo-titolo">Ultimo aggiornamento</h2>
+        <div data-latest-update><a class="text-link" href="roadmap.html#focus">Leggi l’ultimo progresso e la prossima verifica</a></div>
+        <a class="text-link" href="diario.html">Apri il Diario di sviluppo</a>
       </section>
-      <section class="prose">
-        <h2>Annunci via Discord</h2>
-        <p>Gli annunci via Discord sono in preparazione.</p>
-        <!-- Ripristinare queste azioni quando saranno aperte le iscrizioni. -->
-        <template>
-        <p>Per riceverli accedi con Discord, dai il consenso e conferma il DM di prova. Non è necessario entrare in un server Discord. Puoi disiscriverti dalla pagina di gestione o da ogni DM.</p>
-        <a class="button primary" data-subscribe href="https://api-gattolandia.gattogamer178.it/iscrizioni/">Iscriviti</a>
-        <p><a data-subscribe href="https://api-gattolandia.gattogamer178.it/iscrizioni/">Gestisci iscrizione o disiscriviti</a> · <a href="privacy.html">Privacy</a></p>
-        </template>
+      <section class="prose" aria-labelledby="avvisi-titolo">
+        <h2 id="avvisi-titolo">Ricevi gli aggiornamenti</h2>
+        <p>Riceverai via Discord gli annunci scelti dal team. Per iscriverti, accedi con Discord, dai il consenso e conferma il DM di prova. Puoi disiscriverti dalla pagina di gestione o dal link in ogni annuncio.</p>
+        <p data-flow-status="newsletter" role="status">Le iscrizioni via sito sono al momento indisponibili. Puoi leggere l’ultimo aggiornamento qui sopra.</p>
+        <a class="button primary" data-subscribe hidden>Accedi con Discord</a>
+        <p><a href="privacy.html">Come trattiamo i dati</a></p>
       </section>
     </div>
   </main>

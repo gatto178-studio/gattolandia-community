@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { HttpError, refPattern } from "./config.mjs";
+import { formEnabled, HttpError, refPattern } from "./config.mjs";
 import { hash, sign, equal, consumeLimit } from "./security.mjs";
 import { run } from "./db.mjs";
 
@@ -55,6 +55,18 @@ function submission(kind, body) {
 }
 
 export function mountForms(app, config, db) {
+  app.get("/api/public/availability", (req, res) => {
+    res.vary("Origin");
+    const origin = req.get("Origin") ||
+      (config.local && req.get("Sec-Fetch-Site") === "same-origin" ? config.api : "");
+    if (!config.origins.includes(origin)) throw new HttpError(403, "Origine non consentita.");
+    res.set("Access-Control-Allow-Origin", origin).json({
+      simulated: config.local,
+      newsletter: config.newsletter === true && (config.local || config.oauth),
+      application: formEnabled(config, "application"),
+      suggestion: formEnabled(config, "suggestion"),
+    });
+  });
   const path = "/api/forms/:kind";
   app.use(path, (req, res, next) => {
     const requested = req.get("Origin");
@@ -68,7 +80,7 @@ export function mountForms(app, config, db) {
     res.set("Access-Control-Allow-Headers", "Content-Type, Idempotency-Key");
     if (req.method === "OPTIONS") return res.sendStatus(204);
     if (!Object.hasOwn(targets, req.params.kind)) throw new HttpError(404, "Modulo sconosciuto.");
-    if (!config.collect) throw new HttpError(503, "Il modulo non è ancora attivo.");
+    if (!formEnabled(config, req.params.kind)) throw new HttpError(503, "Il modulo non è ancora attivo.");
     next();
   });
   const fingerprint = (req) => sign(config.secret, `form:${Math.floor(Date.now() / day)}:${req.clientIP}`);

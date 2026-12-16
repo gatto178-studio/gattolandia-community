@@ -93,8 +93,9 @@ function enableRoadmap(roadmap) {
       const detail = stages[selected];
       detail.focus({ preventScroll: true });
       const title = detail.querySelector("h2");
+      const firstLine = title.nextElementSibling;
       const bounds = title.getBoundingClientRect();
-      if (bounds.top < 0 || bounds.bottom > innerHeight * .74) {
+      if (bounds.top < 0 || firstLine.getBoundingClientRect().bottom > innerHeight) {
         title.scrollIntoView({ block: "center" });
       }
     });
@@ -135,6 +136,17 @@ else if (homeMap && /^https?:$/.test(location.protocol)) {
     }
   }).catch(() => { /* Keep the fallback links reachable. */ });
 }
-if (location.hostname === "127.0.0.1") {
-  for (const link of document.querySelectorAll("[data-subscribe]")) link.href = "/iscrizioni/";
+const latest = document.querySelector("[data-latest-update]");
+if (latest?.firstElementChild?.matches("a") && /^https?:$/.test(location.protocol)) {
+  fetch("roadmap.html", { mode: "same-origin", credentials: "omit" }).then(async (response) => {
+    if (!response.ok) return;
+    const source = new DOMParser().parseFromString(await response.text(), "text/html");
+    const focus = source.querySelector("[data-weekly]");
+    if (!focus) return;
+    focus.querySelector(".eyebrow")?.remove();
+    const title = document.createElement("h3");
+    title.textContent = focus.querySelector("h2").textContent;
+    focus.querySelector("h2").replaceWith(title);
+    latest.replaceChildren(...focus.children);
+  }).catch(() => { /* Keep the fallback link. */ });
 }

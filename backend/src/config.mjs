@@ -37,6 +37,10 @@ export function localConfig(overrides = {}) {
   };
 }
 
+export function formEnabled(config, kind) {
+  return config.collect && config.formKinds?.[kind] !== false;
+}
+
 export async function configuration(local) {
   if (local) return localConfig();
   const env = process.env;
@@ -56,7 +60,14 @@ export async function configuration(local) {
     throw new Error("Configura GATTO_SECRET con almeno 32 byte esadecimali.");
   }
   const oauth = integrations.oauth === true;
-  const collect = integrations.forms === true;
+  const formKinds = {
+    application: integrations.applications !== false,
+    suggestion: integrations.suggestions !== false,
+  };
+  if (["applications", "suggestions"].some((key) => integrations[key] !== undefined && typeof integrations[key] !== "boolean")) {
+    throw new Error("I flag applications e suggestions devono essere booleani.");
+  }
+  const collect = integrations.forms === true && Object.values(formKinds).some(Boolean);
   const publish = integrations.pages === true;
   const newsletter = integrations.newsletter === true;
   if (newsletter && (!oauth || !env.DISCORD_BOT_TOKEN || !positiveDays(privacy.noticeRetentionDays))) {
@@ -70,11 +81,12 @@ export async function configuration(local) {
       !privacy.retentionNotice.trim() || !positiveDays(privacy.retentionDays))) {
     throw new Error("Completa e conferma l’informativa prima di attivare i moduli.");
   }
-  if (collect && (![ids.guild, ids.applications, ids.suggestions, ids.dmRecipient]
-      .every((id) => typeof id === "string" && snowflake.test(id)) ||
-      ids.applications === ids.suggestions || !repository.test(github.issuesRepo) ||
-      github.issuesRepo.toLowerCase() === "gatto178-studio/gattolandia-community" ||
-      !env.DISCORD_BOT_TOKEN || !env.GITHUB_ISSUES_TOKEN)) {
+  const validId = (id) => typeof id === "string" && snowflake.test(id);
+  if (collect && (!validId(ids.guild) || !env.DISCORD_BOT_TOKEN ||
+      (formKinds.application && (!validId(ids.applications) || !validId(ids.dmRecipient))) ||
+      (formKinds.suggestion && (!validId(ids.suggestions) || !repository.test(github.issuesRepo) ||
+        github.issuesRepo.toLowerCase() === "gatto178-studio/gattolandia-community" || !env.GITHUB_ISSUES_TOKEN)) ||
+      (formKinds.application && formKinds.suggestion && ids.applications === ids.suggestions))) {
     throw new Error("Configurazione separata di Discord e della repo issue mancante o non valida.");
   }
   if (publish && (!oauth || github.pagesRepo !== "gatto178-studio/gattolandia-community" ||
@@ -89,7 +101,7 @@ export async function configuration(local) {
     local: false, host: "0.0.0.0", port: 8780, api: apiOrigin, origins: [publicOrigin],
     owner: ids.owner, editors: ids.editors, ids, github,
     data: resolve(env.GATTO_DATA || "data/service"), secret: env.GATTO_SECRET,
-    privacy, retentionDays: privacy.retentionDays || 7, noticeRetentionDays: privacy.noticeRetentionDays, oauth, collect, publish, newsletter,
+    privacy, retentionDays: privacy.retentionDays || 7, noticeRetentionDays: privacy.noticeRetentionDays, oauth, collect, formKinds, publish, newsletter,
     tick: 2500, env,
     trustTunnel: config.trustTunnel === true,
   };

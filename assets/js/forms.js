@@ -2,7 +2,10 @@ const local = location.hostname === "127.0.0.1";
 const apiBase = local ? location.origin
   : "https://api-gattolandia.gattogamer178.it";
 
-for (const form of document.querySelectorAll("[data-form]")) {
+const publicOrigin = "https://gattolandia.gattogamer178.it";
+const referencePattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+
+function enableForm(form, simulated) {
   for (const select of form.querySelectorAll("[data-other]")) {
     const field = form.elements[select.dataset.other];
     const label = field.closest("label");
@@ -25,13 +28,22 @@ for (const form of document.querySelectorAll("[data-form]")) {
 
   async function responseData(response) {
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || "Il servizio non è disponibile.");
+    if (!response.ok) {
+      if (response.status === 400 && typeof data.error === "string") throw new Error(data.error);
+      if (response.status === 429) throw new Error("Hai fatto diversi tentativi. Aspetta qualche minuto e riprova.");
+      if (response.status === 409) throw new Error("Ricarica la pagina prima di riprovare con dati diversi.");
+      throw new Error("Il modulo è temporaneamente indisponibile. Riprova più tardi.");
+    }
+    if (data?.simulated !== simulated) throw new Error("Il modulo è temporaneamente indisponibile.");
     return data;
   }
 
   function startChallenge() {
     const request = fetch(endpoint, { credentials: "omit", signal: AbortSignal.timeout(6000) })
-      .then(responseData).then((data) => ({ data, time: Date.now() }))
+      .then(responseData).then((data) => {
+        if (typeof data.challenge !== "string" || !data.challenge) throw new Error("Non è stato possibile preparare l’invio. Riprova.");
+        return { data, time: Date.now() };
+      })
       .catch((error) => ({ error }));
     challenge = request;
     return request;
@@ -65,13 +77,17 @@ for (const form of document.querySelectorAll("[data-form]")) {
         headers: { "Content-Type": "application/json", "Idempotency-Key": attempt.key },
         body: JSON.stringify({ fields, website, challenge: check.data.challenge }),
       }));
-      status.textContent = (response.simulated ? "Invio di prova registrato. " : "Invio registrato. ") + "Riferimento " + response.reference;
+      if (!referencePattern.test(response.reference || "")) {
+        throw new Error("Non abbiamo potuto confermare il salvataggio. Riprova con gli stessi dati.");
+      }
+      status.textContent = (simulated ? "Richiesta di prova ricevuta. " : "Richiesta ricevuta e salvata. ") +
+        "La consegna ai destinatari è separata. Riferimento " + response.reference;
       if (Object.entries(fields).every(([name, value]) => name === "age"
         ? form.elements[name].checked === value : form.elements[name].value === value)) form.reset();
       attempt = undefined;
     } catch (error) {
       const detail = error instanceof TypeError || error.name === "TimeoutError" ? "Servizio temporaneamente irraggiungibile." : error.message;
-      status.textContent = "Invio non riuscito. " + detail;
+      status.textContent = "Ricezione non confermata. " + detail;
     } finally {
       challenge = undefined;
       busy = false;
@@ -80,5 +96,38 @@ for (const form of document.querySelectorAll("[data-form]")) {
   });
 
   ui.disabled = false;
-  status.textContent = local ? "Modalità locale. Usa solo dati fittizi." : "";
+  status.textContent = simulated ? "Modalità locale. Usa solo dati fittizi." : "";
 }
+
+async function checkAvailability() {
+  if (!local && location.origin !== publicOrigin) return;
+  const response = await fetch(apiBase + "/api/public/availability", {
+    credentials: "omit", redirect: "error", signal: AbortSignal.timeout(6000),
+  });
+  if (!response.ok || !response.headers.get("Content-Type")?.includes("application/json")) return;
+  const state = await response.json();
+  if (state?.simulated !== local ||
+      !["application", "suggestion", "newsletter"].every((key) => typeof state[key] === "boolean")) return;
+
+  for (const template of document.querySelectorAll("[data-form-template]")) {
+    const kind = template.dataset.formTemplate;
+    if (state[kind] !== true) continue;
+    const content = template.content.cloneNode(true);
+    enableForm(content.querySelector("[data-form]"), state.simulated);
+    template.replaceWith(content);
+    document.querySelector(`[data-flow-status="${kind}"]`).textContent =
+      local ? "Modulo simulato aperto. Usa solo dati fittizi." : "Modulo aperto.";
+    if (kind === "application") {
+      document.querySelector("#candidatura").hidden = false;
+      document.querySelector("[data-form-entry]").hidden = false;
+    }
+  }
+  const link = document.querySelector("[data-subscribe]");
+  if (link && state.newsletter) {
+    link.href = apiBase + "/iscrizioni/";
+    link.hidden = false;
+    document.querySelector('[data-flow-status="newsletter"]').textContent =
+      local ? "Iscrizione simulata. Usa un profilo fittizio." : "Iscrizioni aperte.";
+  }
+}
+checkAvailability().catch(() => { /* Keep unavailable states and alternatives visible. */ });

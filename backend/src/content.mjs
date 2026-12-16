@@ -226,6 +226,21 @@ export async function makeSnapshot({ source, catalog, getMedia, privacy, local =
     if (path === "index.html" && order.length) {
       $("[data-home-focus] [data-weekly]").append(`<a class="text-link" href="diario/${order[0].doc.slug}.html">Ultimo articolo: ${escape(order[0].doc.title)}</a>`);
     }
+    if (path === "segui.html") {
+      const [latest] = order;
+      if (latest) {
+        $("[data-latest-update]").html(`<p>${when(latest.date)}</p><h3>${escape(latest.doc.title)}</h3>
+          <p>${escape(latest.doc.summary)}</p>
+          <a class="text-link" href="diario/${latest.doc.slug}.html">Leggi l’articolo</a>
+          <p><a href="roadmap.html#focus">Prossima verifica</a></p>`);
+      } else {
+        const focus = load(source.templates.get("roadmap.html"))("[data-weekly]").first();
+        focus.find(".eyebrow").remove();
+        const title = focus.find("h2").first();
+        title.replaceWith(`<h3>${escape(title.text())}</h3>`);
+        $("[data-latest-update]").html(focus.html());
+      }
+    }
     if (path === "diario.html" && order.length) {
       const [latest] = order;
       $("[data-diary]").html(`<article class="diary-feature">
