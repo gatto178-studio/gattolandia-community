@@ -1,0 +1,98 @@
+name: Pages da snapshot NAS
+run-name: Pages · ${{ inputs.revision || 'vetrina iniziale' }}
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: ID revisione dello snapshot NAS
+        required: false
+        type: string
+      bootstrap:
+        description: Pubblica la sola vetrina senza articoli (prima installazione)
+        type: boolean
+        default: false
+
+permissions: {}
+concurrency:
+  group: pages-snapshot
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      pages: read
+    outputs:
+      digest: ${{ steps.snapshot.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verifica il tipo di pubblicazione
+        env:
+          BOOTSTRAP: ${{ inputs.bootstrap }}
+          REVISION: ${{ inputs.revision }}
+        run: |
+          if [[ "$BOOTSTRAP" == true && -n "$REVISION" ]] || [[ "$BOOTSTRAP" != true && -z "$REVISION" ]]; then
+            echo "Indica una revisione NAS oppure scegli la sola vetrina iniziale."
+            exit 1
+          fi
+      - id: pages
+        if: inputs.bootstrap
+        uses: actions/configure-pages@v5
+      - if: inputs.bootstrap
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - if: inputs.bootstrap
+        working-directory: backend
+        env:
+          GATTO_EXPORT: ../pages-artifact
+          GATTO_PAGES_URL: ${{ steps.pages.outputs.base_url }}
+        run: |
+          npm ci --no-audit --no-fund
+          node scripts/local-site.mjs export
+      - id: snapshot
+        if: ${{ !inputs.bootstrap }}
+        env:
+          REVISION: ${{ inputs.revision }}
+          DOWNLOAD_TOKEN: ${{ secrets.PAGES_DOWNLOAD_TOKEN }}
+        run: python3 backend/scripts/pages_snapshot.py download
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: pages-artifact
+          include-hidden-files: true
+
+  deploy:
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
+
+  report:
+    needs: [package, deploy]
+    if: always() && !inputs.bootstrap && needs.package.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - env:
+          REVISION: ${{ inputs.revision }}
+          SNAPSHOT_DIGEST: ${{ needs.package.outputs.digest }}
+          DEPLOY_RESULT: ${{ needs.deploy.result }}
+          REPORT_TOKEN: ${{ secrets.PAGES_REPORT_TOKEN }}
+        run: python3 backend/scripts/pages_snapshot.py report

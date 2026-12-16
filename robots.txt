@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://gattolandia.gattogamer178.it/sitemap.xml

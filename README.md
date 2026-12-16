@@ -24,7 +24,7 @@ La Terra di Gattolandia è pensata come un mondo di isole, regioni, fiumi, laghi
 
 Il progetto sviluppa prima il nucleo Survival. L’approccio tecnico prevede un server Java con **Paper**, il ponte verso Bedrock con **Geyser e Floodgate**, e l’uso ragionato di plugin, datapack e pacchetti risorse. Si riusa e si adatta dove ha senso, dopo aver verificato compatibilità e licenze. La mappa web, la wiki, il coordinamento via Discord e le eventuali funzioni in gioco con AI rientrano nella visione successiva. Non sono prerequisiti per il Survival di base. L’aspetto del terreno viene giudicato su regioni rappresentative, non sulla sola riuscita di una build. La scelta del generatore definitivo non è annunciata.
 
-**Questa repository pubblica è la vetrina del progetto.** Contiene il sito, le illustrazioni, la roadmap e la guida per contribuire. Non contiene il codice del server, i mondi, le configurazioni operative o i materiali di lavoro privati. Il sito pubblico non coincide con l’apertura del server di gioco.
+**Questa repository pubblica contiene la vetrina temporanea della fase di sviluppo, lo Studio del Diario e il relativo servizio NAS.** Contiene il sito, le illustrazioni, la roadmap e la guida per contribuire. Non contiene il codice del server, i mondi, le configurazioni operative o i materiali di lavoro privati. Il sito pubblico non coincide con l’apertura del server di gioco.
 
 ## Roadmap
 
@@ -45,28 +45,54 @@ Si può dare una mano con test, costruzioni, documentazione, grafica, accessibil
 - **Competenze utili, non obbligatorie:** programmare in Java; conoscere bene Minecraft o possedere il gioco; sviluppare frontend e/o backend web; usare Linux. Aiutano anche esperienza con plugin/datapack, QA, build, grafica o scrittura di guide. Il gioco serve per fare test in prima persona, non per candidarsi.
 - **La collaborazione è volontaria e al momento non è previsto alcun compenso in denaro.**
 
-Leggi la [guida ai contributi](CONTRIBUTING.md). Il modulo del sito prepara una bozza locale: non invia candidature e non crea account. Il canale Discord verrà comunicato quando sarà pronto.
+Leggi la [guida ai contributi](CONTRIBUTING.md). I moduli passano per il servizio NAS e la raccolta pubblica è disattivata finché il titolare e la conservazione non saranno confermati.
 
-## Il sito
+## Il sito e lo Studio
 
-Estrai la cartella e apri [`index.html`](index.html) nel browser. Il sito usa HTML, CSS e JavaScript senza dipendenze esterne, backend, cookie o account applicativi. I collegamenti interni funzionano anche sotto il percorso di un progetto GitHub Pages.
+Richiede Node.js 24. Dalla root del checkout pubblico, su Windows e con il checkout su una condivisione UNC:
 
-```text
-index.html             Sito pubblico
-README.md              Presentazione
-ROADMAP.md             Tappe in formato accessibile
-CONTRIBUTING.md        Come collaborare
-CREDITS.md             Persone e materiali
-assets/
-  css/                 Aspetto e animazioni
-  js/                  Roadmap interattiva e bozza locale
-  hero.webp             Illustrazione concettuale
-  roadmap.svg          Carta di viaggio vettoriale
-  favicon.svg          Simbolo del progetto
+```powershell
+Set-Location backend
+npm ci --ignore-scripts
+$env:GATTO_PORT = "28780"
+$env:GATTO_LOCAL_DATA = "data/community-second-verified"
+node src/server.mjs --local
 ```
 
-Prima di pubblicare, aggiungi un recapito di progetto scelto da Gatto per le richieste sul sito e sul server. Tienilo separato dal futuro canale per le candidature e non usare indirizzi personali senza autorizzazione.
+Apri [la vetrina](http://127.0.0.1:28780/), [la vetrina sotto il prefisso Pages](http://127.0.0.1:28780/gattolandia-community/) o [lo Studio](http://127.0.0.1:28780/admin/). Il profilo locale lega il server a loopback, usa il database separato `backend/data/community-second-verified` e offre profili fittizi owner/editor/utente non autorizzato. Scrivi solo dati di prova. Il pulsante di pubblicazione in questo profilo simula il runner e le destinazioni dei moduli.
 
-Per pubblicare, carica **il contenuto** della cartella in una nuova repo pubblica separata e configura GitHub Pages con sorgente **Deploy from a branch → main → / (root)**. Non cambiare la visibilità della repo privata e non importarne lo storico. Il file `.nojekyll` mantiene l’output statico così com’è. [Documentazione GitHub Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages).
+Per un’anteprima solo statica delle nove pagine e dello stato vuoto, avvia questi comandi da `backend/`. Scegli una nuova cartella con `GATTO_EXPORT` se `data/export` esiste già.
+
+```powershell
+node scripts/local-site.mjs export
+node scripts/local-site.mjs serve
+```
+
+Apri [la vetrina statica](http://127.0.0.1:8000/gattolandia-community/). Lo Studio mostra il link **Vedi sito simulato** dopo la prima pubblicazione riuscita. Per provare lo stesso snapshot su un server separato, scarica prima [l’archivio locale](http://127.0.0.1:28780/local/export.zip) dopo un deploy riuscito. Poi esegui `node scripts/local-site.mjs extract percorso/dello-snapshot.zip` al posto di `export`. Puoi fermare l’API mentre la vetrina statica continua a servire gli articoli.
+
+La presentazione di tutte le pagine vive in CSS esterni. `assets/js/site.js` gestisce menu e tappe, `assets/js/forms.js` gestisce gli invii e `backend/admin/` contiene l’interfaccia riservata.
+
+## Come aggiorno il sito
+
+| Contenuto | File ed esempio | Anteprima locale |
+| --- | --- | --- |
+| Focus e tappe | [`roadmap.html`](roadmap.html), blocchi `FOCUS` e `ROADMAP`. Aggiorna la data del focus a mano, solo quando cambia il resoconto, e le informazioni in `<article id="tappa-2">`. Lo stesso contenuto appare sulla Home e sulla Roadmap, anche nell’export statico. | [Tappa 2](http://127.0.0.1:28780/roadmap.html#tappa-2) |
+| Diario | [Studio](http://127.0.0.1:28780/admin/). Crea una bozza, scrivi titolo, slug, sommario e sezioni Markdown, quindi aggiungi la copertina con alt. **Immagine al cursore** spezza un blocco Markdown senza cambiare l’ordine dei paragrafi. Ogni immagine può essere spostata con le frecce. In **Larghezza → Personalizzata** scegli una misura intera tra 1 e 100% della colonna o tra 1 e 1200 px, sempre contenuta nella colonna. I preset restano disponibili. Usa una firma pubblica approvata dall’owner. L’owner vede l’anteprima e conferma la pubblicazione. Lo slug resta stabile dopo la prima pubblicazione. [`diario.html`](diario.html) contiene il layout di partenza e lo stato vuoto. | [Diario](http://127.0.0.1:28780/diario.html) e anteprima dello snapshot pubblicato |
+| Team e crediti | [`chi-siamo.html`](chi-siamo.html), commento `TEAM`. Aggiungi un profilo approvato con `<h3>Nome pubblico · Ruolo</h3>` e descrizione breve. Aggiorna i link verificati nel blocco `PROFILI` e registra il credito in [`CREDITS.md`](CREDITS.md). | [Persone e ruoli](http://127.0.0.1:28780/chi-siamo.html#profili) |
+| Contatto | [`collabora.html`](collabora.html), commento `CONTATTO`. Aggiorna l’`href` del link «Repository pubblica». Il recapito per le richieste privacy è in [`privacy.html`](privacy.html). | [Contatti](http://127.0.0.1:28780/collabora.html#contatti) |
+
+Lo Studio ricava gli slot dalle pagine pubbliche. Per aggiungerne uno, usa per esempio `<div data-slot="mondo-note" data-slot-label="Il mondo · Note" data-slot-version="1"></div>` in una pagina già inclusa nell’export. Gli ID sono univoci e stabili. Aggiorna l’etichetta liberamente, ma incrementa la versione se cambi la destinazione editoriale dello slot. Uno slot spostato o rimosso (oppure con versione diversa) richiede una nuova selezione prima di pubblicare quella bozza. Gli articoli già online restano nell’archivio.
+
+### Marchio e favicon
+
+I derivati pubblici si trovano in [assets](assets/README.md). La navbar usa `gattolandia-simbolo.webp` e `wordmark.webp` nello stesso link. Le favicon sono PNG da 16 e 32 px. Se sostituisci i derivati con nomi nuovi, aggiorna le nove pagine e le allowlist di `backend/src/content.mjs` e `backend/scripts/pages_snapshot.py`. Gli articoli ereditano brand e favicon dal Diario.
+
+### Accessi e annunci
+
+Nello Studio, l’owner apre **Accessi Studio**, inserisce l’ID Discord, un eventuale nome interno e una firma pubblica approvata, poi assegna il ruolo. **Revoca** chiude anche le sessioni Editor già aperte. Gli accessi non iscrivono agli aggiornamenti.
+
+In **Annunci** salva una bozza con titolo, testo e un eventuale articolo online. Puoi mandare una prova solo all’owner. Controlla l’anteprima e il numero degli iscritti confermati prima di mettere l’invio in coda. La pubblicazione di un articolo non manda annunci.
+
+Per avvio sul NAS, backup, credenziali, protezioni e verifiche locali vedi [`backend/README.md`](backend/README.md).
 
 [Linee guida di Minecraft](https://www.minecraft.net/en-us/usage-guidelines).

@@ -1,0 +1,24 @@
+# Copia in config.yml. Gli ID sono stringhe, anche quando contengono solo cifre.
+discord:
+  owner: "855094337985314817"
+  editors: []
+  guild: ""
+  applications: ""
+  suggestions: ""
+  dmRecipient: ""
+github:
+  issuesRepo: ""
+  pagesRepo: "gatto178-studio/gattolandia-community"
+  pagesRef: "main"
+integrations:
+  oauth: false
+  forms: false
+  pages: false
+  newsletter: false
+privacy:
+  confirmed: false
+  controller: ""
+  retentionDays: null
+  noticeRetentionDays: null
+  retentionNotice: ""
+trustTunnel: false

@@ -1,0 +1,136 @@
+import { RemoteError, ensureRemoteResult } from "./integrations.mjs";
+
+const hour = 3600_000;
+
+export async function makeQueue(config, db, adapter, noticeWork) {
+  await db.run("UPDATE deliveries SET state='uncertain', next=? WHERE state='processing'", Date.now());
+  await db.run("UPDATE releases SET phase='reconcile', next=? WHERE status='pending' AND phase='dispatching'", Date.now());
+  let busy = false;
+  let active;
+  let lastCleanup = 0;
+
+  async function delivery(row, now) {
+    const { submission, target } = row;
+    const job = { ...row, payload: JSON.parse(row.payload) };
+    const update = (state, note = "", delay = 0, remote = "") => db.run(
+      "UPDATE deliveries SET state=?, note=?, next=?, remote=? WHERE submission=? AND target=?",
+      state, note, now + delay, remote, submission, target);
+    if (target === "dm") {
+      const parent = await db.get("SELECT * FROM deliveries WHERE submission=? AND target='discord'", submission);
+      if (parent.state === "failed" || parent.state === "review") {
+        await update("skipped", "Messaggio della candidatura non confermato.");
+        return;
+      }
+      if (parent.state !== "sent") {
+        await update("queued", "", config.tick * 4);
+        return;
+      }
+      job.link = adapter.link(parent.dest, parent.remote);
+    }
+    const delay = Math.min(config.tick * 2 ** Math.min(row.attempts + 1, 7), hour);
+    await db.run("UPDATE deliveries SET state='processing', attempts=attempts+1 WHERE submission=? AND target=?", submission, target);
+    try {
+      if (row.state === "uncertain" && job.dest) {
+        const found = await adapter.find(job);
+        if (found) await update("sent", "", 0, found);
+        else if (row.attempts >= 8) await update("review", "Esito non verificabile: necessario riscontro manuale.");
+        else await update("uncertain", "Verifica dell’operazione precedente.", delay);
+        return;
+      }
+      // Persist the destination before a remote write. A restart can then reconcile it.
+      job.dest = await adapter.destination(job);
+      await db.run("UPDATE deliveries SET dest=? WHERE submission=? AND target=?", job.dest, submission, target);
+      await update("sent", "", 0, ensureRemoteResult(await adapter.deliver(job)));
+    } catch (error) {
+      const kind = error instanceof RemoteError ? error.kind : "uncertain";
+      const note = error instanceof RemoteError ? error.message : "Errore durante l’invio.";
+      if (row.state === "uncertain" && job.dest) {
+        await update(row.attempts >= 8 ? "review" : "uncertain", note, delay);
+      } else if (kind === "retry" && row.attempts < 8) {
+        await update("queued", note, Math.max(delay, error.delay || 0));
+      } else if (kind === "uncertain") {
+        await update(row.attempts >= 8 ? "review" : "uncertain", note, delay);
+      } else {
+        await update("failed", note);
+      }
+    }
+  }
+
+  async function release(row, now) {
+    const stop = (status, note = "") => db.run(
+      "UPDATE releases SET phase='done', status=?, note=?, updated=? WHERE id=? AND status='pending'",
+      status, note, now, row.id);
+    const later = (phase, delay, note = "") => db.run(
+      "UPDATE releases SET phase=?, next=?, note=?, updated=?, attempts=attempts+1 WHERE id=? AND status='pending'",
+      phase, now + delay, note, now, row.id);
+    try {
+      if (row.phase === "queued") {
+        await db.run("UPDATE releases SET phase='dispatching' WHERE id=? AND status='pending'", row.id);
+        await adapter.dispatch(row);
+        await later("reconcile", config.tick);
+        return;
+      }
+      const result = await adapter.releaseStatus(row);
+      if (result === "online") await stop("online");
+      else if (result === "error") await stop("error", "Il runner ha segnalato un deploy non riuscito.");
+      else await later("reconcile", Math.min(hour, config.tick * 8),
+        now - row.created > hour ? "Conferma del deploy ancora assente. Controlla la revisione nel runner." : "");
+    } catch (error) {
+      if (row.phase === "queued" && error instanceof RemoteError && error.kind === "failed") {
+        await stop("error", error.message);
+      } else if (row.phase === "queued" && error instanceof RemoteError && error.kind === "retry") {
+        await later("queued", Math.max(config.tick, error.delay), error.message);
+      } else {
+        await later("reconcile", Math.min(hour, config.tick * 8), "In attesa di verifica del runner.");
+      }
+    }
+  }
+
+  async function work() {
+    const now = Date.now();
+    if (now - lastCleanup > hour) {
+      lastCleanup = now;
+      await db.run("DELETE FROM sessions WHERE expires<=?", now);
+      await db.run("DELETE FROM oauth_states WHERE expires<=?", now);
+      await db.run("DELETE FROM rates WHERE expires<=?", now);
+      await db.run(`DELETE FROM submissions WHERE created<? AND NOT EXISTS (
+        SELECT 1 FROM deliveries WHERE submission=submissions.id AND state IN ('queued','uncertain','processing','review')
+      )`, now - config.retentionDays * 86400_000);
+      if (config.newsletter) {
+        const cutoff = now - config.noticeRetentionDays * 86400_000;
+        await db.run(`DELETE FROM notice_jobs WHERE created<?
+          AND state IN ('accepted','blocked','error','cancelled')
+          AND (kind<>'test' OR NOT EXISTS (
+            SELECT 1 FROM followers WHERE actor=notice_jobs.actor AND generation=notice_jobs.generation
+            AND (state='active' OR (state IN ('accepted','pending') AND expires>?))
+          ))`, cutoff, now);
+        await db.run(`DELETE FROM followers WHERE updated<? AND state<>'active'
+          AND (expires=0 OR expires<?)
+          AND NOT EXISTS(SELECT 1 FROM notice_jobs WHERE actor=followers.actor AND generation=followers.generation
+            AND state IN ('queued','sending','uncertain'))`, cutoff, now);
+      }
+    }
+    if (config.collect) {
+      const job = await db.get(`SELECT deliveries.*, s.kind, s.payload, s.created FROM deliveries
+        JOIN submissions s ON s.id=deliveries.submission
+        WHERE state IN ('queued','uncertain') AND next<=? ORDER BY next, target LIMIT 1`, now);
+      if (job) await delivery(job, now);
+    }
+    await noticeWork(now);
+    if (config.publish) {
+      const pending = await db.get("SELECT id,phase,created FROM releases WHERE status='pending' AND next<=?", now);
+      if (pending) await release(pending, now);
+    }
+  }
+
+  function tick() {
+    if (busy) return active;
+    busy = true;
+    active = work().catch(() => { console.error("La coda NAS ha incontrato un errore interno."); })
+      .finally(() => { busy = false; });
+    return active;
+  }
+
+  const timer = setInterval(tick, config.tick);
+  return { tick, async close() { clearInterval(timer); await active; } };
+}

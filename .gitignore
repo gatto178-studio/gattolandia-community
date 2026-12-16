@@ -1,2 +1,19 @@
 .DS_Store
 Thumbs.db
+
+# NAS, configurazioni locali e artefatti di verifica
+/backend/node_modules/
+/backend/data/
+/backend/config.yml
+/backend/.env
+/backend/.env.*
+!/backend/.env.example
+/backend/tests/screenshots/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.log
+__pycache__/
+.env
+.env.*
+!.env.example

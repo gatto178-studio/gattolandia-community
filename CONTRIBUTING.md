@@ -23,7 +23,7 @@ Java; esperienza con Minecraft; possedere Minecraft per testare di persona; svil
 ## Come funziona
 
 1. **Per la vetrina pubblica**, se le Issue sono attive, apri una segnalazione o proposta circoscritta. Usa una pull request per modifiche concordate ai file pubblici. Non usare Issue, PR o commenti pubblici per candidarti o pubblicare recapiti.
-2. **Per entrare nel progetto**, il modulo sul sito prepara una bozza nel browser. Non raccoglie né invia dati e non è una registrazione attiva. Potrai inviare la bozza quando sarà annunciato il canale ufficiale. Un invio futuro non darà accesso automatico alla repo privata, al NAS, ai server di test o a ruoli.
+2. **Per entrare nel progetto**, il canale ufficiale per le candidature verrà annunciato quando sarà pronto. Il modulo verrà attivato quando saranno configurati il servizio e l’informativa. Usa esclusivamente dati fittizi nell’anteprima locale. Una futura candidatura non darà accesso automatico alla repo privata, al NAS, ai server di test o a ruoli.
 3. **Per l’approvazione**, Gatto decide priorità, assegnazioni, accessi e merge. Non è richiesto usare lo stesso agente AI di Gatto né entrare nelle sue chat di lavoro private.
 
 Rispetta gli altri, non pubblicare dati privati e indica l’origine di testi, immagini o codice che proponi. Per il sito non servono nome legale, email, numero di telefono, data di nascita o documenti.

@@ -1,0 +1,255 @@
+import { readFile } from "node:fs/promises";
+import { load } from "cheerio";
+import { zipSync } from "fflate";
+import MarkdownIt from "markdown-it";
+import { HttpError, publicOrigin, refPattern } from "./config.mjs";
+import { hash } from "./security.mjs";
+
+export const siteRoot = new URL("../../", import.meta.url);
+export const pages = Object.freeze(["index.html", "mondo.html", "roadmap.html", "diario.html", "galleria.html", "chi-siamo.html", "collabora.html", "privacy.html", "segui.html"]);
+export const publicFiles = Object.freeze([
+  ...pages, ".nojekyll", "robots.txt", "sitemap.xml",
+  "assets/css/site.css", "assets/js/site.js", "assets/js/forms.js",
+  "assets/gattolandia-simbolo.webp", "assets/gattolandia-icon-16.png", "assets/gattolandia-icon-32.png", "assets/icons.svg", "assets/LICENSE-Lucide.txt", "assets/hero.webp", "assets/hero-small.webp",
+  "assets/isola.webp", "assets/isola-small.webp", "assets/isola-marchio.webp", "assets/wordmark.webp",
+  "assets/gatto-personale.webp", "assets/studio.webp",
+  "assets/fonts/Sora.ttf", "assets/fonts/Manrope.ttf", "assets/fonts/OFL-Sora.txt", "assets/fonts/OFL-Manrope.txt",
+]);
+const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const slotPattern = /^[a-z][a-z0-9-]{0,49}$/;
+const markdown = new MarkdownIt({ html: false, linkify: false, typographer: false })
+  .disable(["image", "table", "heading", "lheading"]);
+markdown.validateLink = (href) => /^(https:\/\/[^\s]+|#[a-zA-Z0-9_-]+)$/.test(href);
+// Markdown headings inside editable sections begin below the document title.
+markdown.enable("heading");
+const headingOpen = markdown.renderer.rules.heading_open || ((tokens, index, options, _env, renderer) => renderer.renderToken(tokens, index, options));
+const headingClose = markdown.renderer.rules.heading_close || headingOpen;
+markdown.renderer.rules.heading_open = (tokens, index, ...args) => {
+  tokens[index].tag = "h" + Math.max(2, Number(tokens[index].tag[1]));
+  return headingOpen(tokens, index, ...args);
+};
+markdown.renderer.rules.heading_close = (tokens, index, ...args) => {
+  tokens[index].tag = "h" + Math.max(2, Number(tokens[index].tag[1]));
+  return headingClose(tokens, index, ...args);
+};
+
+export const escape = (text) => String(text).replace(/[&<>"']/g, (char) =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+const date = new Intl.DateTimeFormat("it-IT", { dateStyle: "long", timeZone: "UTC" });
+const when = (timestamp) => `<time datetime="${new Date(timestamp).toISOString()}">${date.format(timestamp)}</time>`;
+
+export function renderHome(index, roadmap) {
+  const page = load(index);
+  const source = load(roadmap);
+  page("[data-home-map]").html(source("[data-roadmap]").first().toString());
+  page("[data-home-focus]").html(source("[data-weekly]").first().removeAttr("id").toString());
+  return page.html();
+}
+
+export async function readTemplates() {
+  const values = await Promise.all(pages.map(async (page) => [page, await readFile(new URL(page, siteRoot), "utf8")]));
+  const slots = [];
+  for (const [page, html] of values) {
+    const $ = load(html);
+    $("[data-slot]").each((_, node) => {
+      const item = $(node);
+      const id = item.attr("data-slot");
+      const label = item.attr("data-slot-label");
+      const revision = item.attr("data-slot-version");
+      if (!slotPattern.test(id) || !label || !/^\d{1,5}$/.test(revision) || slots.some((slot) => slot.id === id)) {
+        throw new HttpError(500, "Manifest degli slot non valido. Controlla dichiarazioni e ID duplicati.");
+      }
+      slots.push({ id, label, page, key: `${id}@${page}@${revision}` });
+    });
+  }
+  return { templates: new Map(values), slots };
+}
+
+function text(value, max) {
+  if (typeof value !== "string" || value.length > max) throw new HttpError(400, `Usa al massimo ${max} caratteri per campo.`);
+  return value.replace(/\u0000/g, "");
+}
+
+function image(value) {
+  if (!value || typeof value.id !== "string" || !refPattern.test(value.id) ||
+      !["narrow", "medium", "full", "custom"].includes(value.width) ||
+      !["left", "center", "right"].includes(value.align)) throw new HttpError(400, "Immagine o formato di impaginazione non valido.");
+  const sizing = value.width === "custom" ? { size: value.size, unit: value.unit } : {};
+  if (value.width === "custom" && !validSize(sizing.size, sizing.unit)) {
+    throw new HttpError(400, "Larghezza personalizzata: usa un intero da 1 a 100% o da 1 a 1200 px.");
+  }
+  return { id: value.id, alt: text(value.alt, 200), caption: text(value.caption, 240), width: value.width, align: value.align, ...sizing };
+}
+
+export const blankDraft = () => ({ title: "", slug: "", summary: "", cover: null, sections: [{ type: "markdown", body: "" }], slots: [] });
+export function parseDraft(input) {
+  if (!input || !Array.isArray(input.sections) || input.sections.length > 32 ||
+      !Array.isArray(input.slots) || input.slots.length > 20 ||
+      !input.slots.every((slot) => typeof slot === "string" && /^[a-z][a-z0-9-]{0,49}@[a-z-]+\.html@\d{1,5}$/.test(slot))) {
+    throw new HttpError(400, "Struttura della bozza non valida o troppe sezioni.");
+  }
+  const doc = {
+    title: text(input.title, 110), slug: text(input.slug, 75), summary: text(input.summary, 300),
+    cover: input.cover === null ? null : image(input.cover),
+    sections: input.sections.map((block) => {
+      if (block?.type === "markdown") return { type: "markdown", body: text(block.body, 24000) };
+      if (block?.type === "image") return { type: "image", ...image(block) };
+      throw new HttpError(400, "Tipo di sezione non supportato.");
+    }),
+    slots: [...new Set(input.slots)],
+  };
+  if (JSON.stringify(doc).length > 96_000) throw new HttpError(400, "La bozza supera la dimensione prevista.");
+  return doc;
+}
+
+export const images = (doc) => [doc.cover, ...doc.sections.filter((section) => section.type === "image")].filter(Boolean);
+export async function mediaFor(db, doc) {
+  const ids = [...new Set(images(doc).map((item) => item.id))];
+  const rows = ids.length ? await db.all(`SELECT * FROM media WHERE id IN (${ids.map(() => "?").join(",")})`, ...ids) : [];
+  if (rows.length !== ids.length) throw new HttpError(400, "Una delle immagini non è disponibile.");
+  return new Map(rows.map((item) => [item.id, item]));
+}
+
+export function publicationErrors(doc, slots) {
+  const errors = [];
+  if (!doc.author?.trim()) errors.push("Scegli un autore pubblico approvato.");
+  if (!doc.title.trim() || !doc.summary.trim()) errors.push("Titolo e sommario sono obbligatori.");
+  if (!slugPattern.test(doc.slug)) errors.push("Slug non valido: usa minuscole, numeri e trattini.");
+  if (!doc.cover) errors.push("Carica una copertina per il Diario.");
+  if (images(doc).some((item) => !item.alt.trim())) errors.push("Completa il testo alternativo di ogni immagine.");
+  if (!doc.sections.some((section) => section.type === "markdown" && section.body.trim())) errors.push("Scrivi almeno una sezione.");
+  if (doc.slots.some((key) => !slots.some((slot) => slot.key === key))) errors.push("Rimuovi o riseleziona gli slot cambiati sul sito.");
+  return errors;
+}
+
+function validSize(size, unit) {
+  return Number.isInteger(size) && size >= 1 &&
+    ((unit === "%" && size <= 100) || (unit === "px" && size <= 1200));
+}
+
+function measureKey({ size, unit }) {
+  return validSize(size, unit) ? (unit === "%" ? "pct" : "px") + size : "";
+}
+
+export function storyMeasures(doc) {
+  return [...new Set(images(doc).filter((img) => img.width === "custom").map(measureKey).filter(Boolean))];
+}
+
+export function storySizeCss(keys) {
+  return keys.map((key) => {
+    const match = /^(pct|px)([1-9]\d{0,3})$/.exec(key);
+    const unit = match?.[1] === "pct" ? "%" : "px";
+    const size = Number(match?.[2]);
+    if (!validSize(size, unit)) throw new HttpError(400, "Misura non valida.");
+    return `.story-image.custom.measure-${key} { width: ${size}${unit}; }`;
+  }).join("\n");
+}
+
+function figure(img, location, media, lazy = true, framed = true) {
+  const dimensions = media.get(img.id);
+  if (!dimensions) throw new HttpError(400, "Immagine mancante.");
+  const key = img.width === "custom" ? measureKey(img) : "";
+  return `<figure class="${framed ? `story-image ${img.width} ${img.align}${key ? " measure-" + key : ""}` : "diary-cover"}">
+    <img src="${location(img.id)}" alt="${escape(img.alt)}" width="${dimensions.width}" height="${dimensions.height}"${lazy ? ' loading="lazy"' : ""}>
+    ${img.caption ? `<figcaption>${escape(img.caption)}</figcaption>` : ""}</figure>`;
+}
+
+export function renderStory(doc, location, media) {
+  return `${doc.cover ? figure(doc.cover, location, media, false) : ""}
+    ${doc.sections.map((section) => section.type === "image"
+      ? figure(section, location, media)
+      : `<div class="story-block">${markdown.render(section.body)}</div>`).join("\n")}`;
+}
+
+function articlePage(template, article, media) {
+  const doc = article.doc;
+  const $ = load(template);
+  const title = `${doc.title} · Diario di Gattolandia`;
+  const canonical = `${publicOrigin}/diario/${doc.slug}.html`;
+  $("title").text(title);
+  $('meta[name="description"], meta[property="og:description"]').attr("content", doc.summary);
+  $('meta[property="og:title"]').attr("content", title);
+  $('meta[property="og:type"]').attr("content", "article");
+  $('meta[property="og:url"]').attr("content", canonical);
+  $('link[rel="canonical"]').attr("href", canonical);
+  $('meta[property="og:image"]').attr("content", `${publicOrigin}/assets/diario/${doc.cover.id}.webp`);
+  $('meta[property="og:image:alt"]').attr("content", doc.cover.alt);
+  $("header, footer, head").find("[href], [src]").each((_, element) => {
+    const link = $(element);
+    for (const attr of ["href", "src"]) {
+      const value = link.attr(attr);
+      if (value && /^(assets\/|[a-z-]+\.html($|#))/.test(value)) link.attr(attr, "../" + value);
+    }
+  });
+  if (storyMeasures(doc).length) $("head").append('<link rel="stylesheet" href="../assets/diario/misure.css">');
+  $("main").html(`<header class="page-intro diary-intro"><div class="shell">
+    <a class="text-link" href="../diario.html">← Diario di sviluppo</a>
+    <h1>${escape(doc.title)}</h1><p class="lead">${escape(doc.summary)}</p>
+    <p class="story-date">${when(article.date)}${doc.author ? ` · di ${escape(doc.author)}` : ""}</p>
+    </div></header>
+    <div class="shell page-body"><article class="story prose">${renderStory(doc, (id) => `../assets/diario/${id}.webp`, media)}</article></div>`);
+  return $.html();
+}
+
+export async function makeSnapshot({ source, catalog, getMedia, privacy, local = false }) {
+  const files = Object.fromEntries(await Promise.all(publicFiles.map(async (path) =>
+    [path, new Uint8Array(await readFile(new URL(path, siteRoot)))])));
+  const articlePaths = [];
+  const measures = new Set();
+  const order = [...catalog].sort((a, b) => b.date - a.date);
+  const localAsset = (id) => `assets/diario/${id}.webp`;
+  const media = new Map();
+  for (const article of order) {
+    if (article.testOnly !== local || !slugPattern.test(article.doc.slug)) throw new Error("Contenuto non compatibile con il profilo di export.");
+    for (const img of images(article.doc)) {
+      if (media.has(img.id)) continue;
+      const { record, bytes } = await getMedia(img.id);
+      if (!record || !bytes?.length) throw new Error("Immagine pubblica non disponibile.");
+      files[localAsset(img.id)] = new Uint8Array(bytes);
+      media.set(img.id, record);
+    }
+    const path = `diario/${article.doc.slug}.html`;
+    if (articlePaths.includes(path)) throw new HttpError(409, "Slug già in uso da un altro articolo.");
+    articlePaths.push(path);
+    for (const key of storyMeasures(article.doc)) measures.add(key);
+    files[path] = articlePage(source.templates.get("diario.html"), article, media);
+  }
+
+  if (measures.size) files["assets/diario/misure.css"] = storySizeCss([...measures].sort());
+
+  for (const [path, html] of source.templates) {
+    const $ = load(path === "index.html" ? renderHome(html, source.templates.get("roadmap.html")) : html);
+    if (path === "index.html" && order.length) {
+      $("[data-home-focus] [data-weekly]").append(`<a class="text-link" href="diario/${order[0].doc.slug}.html">Ultimo articolo: ${escape(order[0].doc.title)}</a>`);
+    }
+    if (path === "diario.html" && order.length) {
+      const [latest] = order;
+      $("[data-diary]").html(`<article class="diary-feature">
+        ${figure(latest.doc.cover, localAsset, media, false, false)}
+        <div class="prose"><p class="eyebrow">Ultimo articolo</p>${when(latest.date)}
+        <h2>${escape(latest.doc.title)}</h2><p>${escape(latest.doc.summary)}</p>
+        <a class="button primary" href="diario/${latest.doc.slug}.html">Leggi l’articolo <span aria-hidden="true">→</span></a>
+        </div></article>
+        <section class="diary-archive" aria-labelledby="archivio"><h2 id="archivio">Dal diario</h2><ol>${order.map((article) =>
+          `<li>${when(article.date)}<a href="diario/${article.doc.slug}.html">${escape(article.doc.title)}</a></li>`).join("")}</ol></section>`);
+    }
+    for (const slot of source.slots.filter((slot) => slot.page === path)) {
+      const item = order.find((article) => article.doc.slots.includes(slot.key));
+      if (item) $(`[data-slot="${slot.id}"]`).html(`<div class="slot-entry">${when(item.date)}
+        <a class="text-link" href="diario/${item.doc.slug}.html">${escape(item.doc.title)}</a>
+        <p>${escape(item.doc.summary)}</p></div>`);
+    }
+    if (path === "privacy.html" && privacy?.confirmed) {
+      $("[data-privacy-details]").text(`Titolare della vetrina: ${privacy.controller}. ${privacy.retentionNotice}`);
+    }
+    files[path] = $.html();
+  }
+  const urls = [...pages, ...articlePaths].map((path) => `  <url><loc>${publicOrigin}/${path === "index.html" ? "" : path}</loc></url>`);
+  files["sitemap.xml"] = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
+    urls.join("\n") + "\n</urlset>\n";
+  const members = Object.fromEntries(Object.entries(files).map(([path, value]) => [path, typeof value === "string" ? Buffer.from(value) : value]));
+  const total = Object.values(members).reduce((size, value) => size + value.byteLength, 0);
+  if (total > 80 * 1024 * 1024) throw new HttpError(413, "L’export supera 80 MB. Riduci le immagini pubblicate.");
+  const archive = Buffer.from(zipSync(members, { level: 1 }));
+  return { members, archive, digest: hash(archive) };
+}

@@ -1,0 +1,9 @@
+.git
+.github
+backend/node_modules
+backend/data
+backend/tests
+backend/config.yml
+backend/.env*
+**/*.log
+**/*.sqlite*

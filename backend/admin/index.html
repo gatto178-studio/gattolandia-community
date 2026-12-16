@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Diario · Gattolandia Studio</title>
+  <link rel="icon" href="/studio/isola.webp" type="image/webp">
+  <link rel="stylesheet" href="/studio/css/site.css">
+  <link rel="stylesheet" href="/studio/admin.css">
+  <script src="/studio/admin.js" defer></script>
+</head>
+<body class="studio">
+  <a class="skip" href="#studio-main">Vai all’editor</a>
+  <header class="studio-header">
+    <a class="studio-brand" href="/admin/">Gattolandia Studio</a>
+    <p id="save-status" role="status">Apertura dello Studio…</p>
+    <div class="studio-controls studio-account">
+      <span id="identity"></span>
+      <a class="text-link" id="local-site" href="/local/site/" hidden>Vedi sito simulato</a>
+      <button class="studio-button" id="access-open" type="button" hidden>Accessi Studio</button>
+      <button class="studio-button" id="announcements-open" type="button" hidden>Annunci</button>
+      <button class="studio-button" id="logout" type="button">Esci</button>
+      <button class="button primary publish-action" id="prepare" type="button" hidden>Pubblica…</button>
+    </div>
+  </header>
+  <main class="studio-workspace" id="studio-main" tabindex="-1">
+    <div class="studio-viewbar studio-controls" aria-label="Colonne dello Studio">
+      <button class="studio-button" type="button" data-pane="library" aria-controls="library" aria-expanded="true">Elenco</button>
+      <button class="studio-button" type="button" data-pane="editor" aria-controls="editor" aria-expanded="true">Editor</button>
+      <button class="studio-button" type="button" data-pane="preview-panel" aria-controls="preview-panel" aria-expanded="true">Anteprima</button>
+    </div>
+    <div class="studio-columns">
+      <aside class="studio-library" id="library" aria-labelledby="library-title">
+        <h1 id="library-title">Diario</h1>
+        <button class="button primary" id="new-draft" type="button">Nuovo articolo <span aria-hidden="true">+</span></button>
+        <div class="studio-controls filters" aria-label="Filtra gli articoli">
+          <button type="button" class="studio-button" data-filter="draft" aria-pressed="false">Bozze</button>
+          <button type="button" class="studio-button" data-filter="online" aria-pressed="false">Online</button>
+          <button type="button" class="studio-button" data-filter="all" aria-pressed="true">Tutti</button>
+        </div>
+        <ul class="draft-list" id="draft-list"></ul>
+      </aside>
+
+      <section class="studio-editor" id="editor" aria-labelledby="editor-title">
+        <h2 id="editor-title">Scrivi</h2>
+        <p id="editor-empty">Crea un articolo o seleziona una bozza dall’elenco.</p>
+        <div id="draft-fields" hidden>
+          <div class="editor-meta">
+            <label>Titolo <input id="title" maxlength="110" autocomplete="off"></label>
+            <label>Slug <input id="slug" maxlength="75" autocomplete="off" placeholder="titolo-breve"></label>
+            <label id="author-control" hidden>Autore pubblico <select id="author"></select></label>
+            <p id="author-label"></p>
+            <label>Sommario <textarea id="summary" maxlength="300" rows="2"></textarea></label>
+          </div>
+          <section class="editor-sections" aria-labelledby="sections-title">
+            <div class="studio-controls">
+              <h3 id="sections-title">Sezioni</h3>
+              <button type="button" class="studio-button" id="add-markdown">Aggiungi testo</button>
+              <button type="button" class="studio-button" data-upload="image">Inserisci immagine</button>
+            </div>
+            <input id="media-file" type="file" accept="image/jpeg,image/png,image/webp" hidden>
+            <div id="sections"></div>
+          </section>
+          <section class="editor-cover" aria-labelledby="cover-title">
+            <div class="studio-controls">
+              <h3 id="cover-title">Copertina</h3>
+              <button type="button" class="studio-button" data-upload="cover">Scegli copertina</button>
+            </div>
+            <div id="cover-fields"></div>
+          </section>
+          <details class="revision-panel" id="revision-panel">
+            <summary>Versioni della bozza</summary>
+            <ol id="revisions"></ol>
+          </details>
+        </div>
+        <section class="conflict" id="conflict" hidden aria-labelledby="conflict-title">
+          <h3 id="conflict-title">Conflitto di salvataggio</h3>
+          <p>Le modifiche in questa scheda sono ancora disponibili.</p>
+          <button type="button" class="studio-button" id="save-copy">Salva in una nuova bozza</button>
+          <button type="button" class="studio-button" id="load-remote">Ricarica versione salvata</button>
+        </section>
+      </section>
+
+      <section class="studio-preview-panel" id="preview-panel" aria-labelledby="preview-title">
+        <div class="studio-controls preview-bar">
+          <h2 id="preview-title">Anteprima</h2>
+          <button class="studio-button" type="button" data-device="desktop" aria-pressed="true">Desktop</button>
+          <button class="studio-button" type="button" data-device="mobile" aria-pressed="false">Mobile</button>
+          <button class="studio-button" type="button" id="expand-preview" aria-pressed="false">Espandi</button>
+        </div>
+        <iframe id="preview-frame" title="Anteprima articolo" sandbox="allow-same-origin" hidden></iframe>
+        <section class="slot-panel" aria-labelledby="slots-title">
+          <h3 id="slots-title">Dove compare</h3>
+          <p>Diario · ogni articolo ha una pagina.</p>
+          <div id="slots"></div>
+        </section>
+      </section>
+    </div>
+  </main>
+
+  <dialog id="access-dialog" aria-labelledby="access-title">
+    <h2 id="access-title">Accessi Studio</h2>
+    <p>Assegna il ruolo Editor. Il nome interno rimane nello Studio; la firma pubblica è facoltativa.</p>
+    <form id="grant-form">
+      <label>ID Discord <input name="actor" inputmode="numeric" pattern="[1-9][0-9]{16,19}" required></label>
+      <label>Nome interno <input name="label" maxlength="72"></label>
+      <label>Firma pubblica approvata <input name="byline" maxlength="72"></label>
+      <button type="submit" class="button primary">Assegna Editor</button>
+    </form>
+    <ul class="owner-list" id="access-list"></ul>
+    <p role="status" id="access-message"></p>
+    <form method="dialog"><button class="studio-button">Chiudi</button></form>
+  </dialog>
+  <dialog id="announcements-dialog" aria-labelledby="announcements-title">
+    <h2 id="announcements-title">Annunci Discord</h2>
+    <p role="status" id="announcement-message"></p>
+    <ul class="owner-list" id="announcement-list"></ul>
+    <form id="announcement-form">
+      <label>Titolo <input name="title" maxlength="85"></label>
+      <label>Testo <textarea name="body" maxlength="700" rows="4"></textarea></label>
+      <label>Articolo pubblico <select name="article"></select></label>
+      <div class="studio-controls">
+        <button class="button primary" type="submit">Salva annuncio</button>
+        <button class="studio-button" id="announcement-new" type="button">Nuova bozza</button>
+        <button class="studio-button" id="announcement-test" type="button">Manda prova a me</button>
+        <button class="studio-button" id="announcement-preview" type="button">Anteprima invio</button>
+      </div>
+    </form>
+    <section id="announcement-confirmation" hidden>
+      <pre class="dm-preview" id="announcement-dm"></pre>
+      <p id="announcement-count"></p>
+      <label class="studio-check"><input id="announcement-consent" type="checkbox"> Confermo l’invio agli iscritti indicati</label>
+      <button class="button primary" id="announcement-send" type="button" disabled>Metti in coda</button>
+    </section>
+    <form method="dialog"><button class="studio-button">Chiudi</button></form>
+  </dialog>
+  <dialog id="publish-dialog" aria-labelledby="publish-title">
+    <h2 id="publish-title">Pubblica sul Diario</h2>
+    <p>La revisione mostrata in anteprima sarà inclusa nello snapshot delle pagine pubbliche.</p>
+    <p id="publish-note" role="status"></p>
+    <label class="studio-check"><input type="checkbox" id="accept-publish"> Confermo la pubblicazione di questa revisione</label>
+    <div class="studio-controls">
+      <button type="button" class="studio-button" id="cancel-publish">Annulla</button>
+      <button type="button" class="button primary" id="confirm-publish" disabled>Conferma pubblicazione</button>
+    </div>
+  </dialog>
+
+  <template id="image-fields">
+    <div class="media-fields">
+      <img alt="" width="90" height="62">
+      <label>Testo alternativo <input data-img-field="alt" maxlength="200"></label>
+      <label>Didascalia <input data-img-field="caption" maxlength="240"></label>
+      <label>Larghezza <select data-img-field="width"><option value="full">Intera</option><option value="medium">Media</option><option value="narrow">Stretta</option><option value="custom">Personalizzata</option></select></label>
+      <label data-custom-size hidden>Misura <input type="number" min="1" max="100" step="1" inputmode="numeric"></label>
+      <label data-custom-unit hidden>Unità <select><option value="%">%</option><option value="px">px</option></select></label>
+      <label>Allineamento <select data-img-field="align"><option value="left">Sinistra</option><option value="center">Centro</option><option value="right">Destra</option></select></label>
+    </div>
+  </template>
+  <template id="markdown-fields">
+    <div class="markdown-fields">
+      <div class="studio-controls" aria-label="Formattazione Markdown">
+        <button type="button" class="studio-button" data-format="heading">Titolo</button>
+        <button type="button" class="studio-button" data-format="bold">Grassetto</button>
+        <button type="button" class="studio-button" data-format="italic">Corsivo</button>
+        <button type="button" class="studio-button" data-format="link">Link</button>
+        <button type="button" class="studio-button" data-format="list">Elenco</button>
+        <button type="button" class="studio-button" data-format="ordered">Numeri</button>
+        <button type="button" class="studio-button" data-insert-image>Immagine al cursore</button>
+      </div>
+      <label>Testo Markdown <textarea data-body maxlength="24000" rows="11" spellcheck="true"></textarea></label>
+    </div>
+  </template>
+</body>
+</html>
