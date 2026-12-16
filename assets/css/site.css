@@ -514,36 +514,26 @@ figcaption { color: var(--muted); font-size: .79rem; }
   .diary-feature, .diary-archive { grid-template-columns: minmax(0, 1fr); }
 }
 
-/* The camera uses prerendered frames. Its sticky geometry also applies
-   when Windows or the browser requests reduced motion. */
-.camera-ready {
-  --camera-run: clamp(24rem, 75svh, 42rem);
-}
+/* Pin the picture itself so the mobile title scrolls independently. */
+.camera-ready { --camera-run: clamp(24rem, 55vw, 36rem); }
 .camera-ready::after {
   content: "";
   display: block;
   height: var(--camera-run);
 }
-.camera-ready > [data-camera-view] { position: sticky; top: 0; }
-.hero-island img {
-  width: 100%;
-  border-radius: .55rem;
-  mask-image: radial-gradient(ellipse 75% 75% at 50% 50%, #000 48%, transparent 98%);
-  filter: none;
-}
-.world-camera {
-  align-self: stretch;
-  min-width: 0;
-}
-.world-camera.camera-ready { --camera-run: clamp(9rem, 28svh, 15rem); }
-.world-camera.camera-ready > [data-camera-view] { top: clamp(0px, 13svh, 7rem); }
+.camera-ready > [data-camera-view] { position: sticky; top: .75rem; }
+.hero-sequence .hero { overflow: clip; }
+.hero-sequence .hero-grid { align-items: start; }
+.hero-copy { align-self: start; padding-block-start: clamp(0rem, 5vw, 4rem); }
+.hero-camera, .world-camera { min-width: 0; }
+.hero-island img { width: 100%; }
+.world-camera.camera-ready { --camera-run: 14rem; }
 .world-camera .editorial-image img { aspect-ratio: 5 / 4; }
 .chapter-world { align-items: start; }
 .chapter-world > .prose { align-self: start; padding-block-start: clamp(0rem, 4vw, 3rem); }
 
 @media (max-width: 43rem) {
-  .hero-sequence.camera-ready { --camera-run: clamp(21rem, 68svh, 32rem); }
-  .hero-sequence.camera-ready > [data-camera-view] { top: min(0px, calc(100svh - 44rem)); }
+  .hero-camera.camera-ready { --camera-run: clamp(15rem, 78vw, 22rem); }
   .hero-grid { padding-block-end: 3.8rem; }
   .hero-island { max-width: 100%; }
 }
@@ -624,3 +614,28 @@ figcaption { color: var(--muted); font-size: .79rem; }
 .site-nav a:not(.nav-cta):hover { color: var(--amber); text-decoration: underline; text-underline-offset: .35em; }
 .story-image.custom { max-width: 100%; }
 .story-image.custom img { display: block; width: 100%; }
+
+/* Crop the view while moving the background, route and pins as one layer. */
+.route-map { overflow: hidden; border-radius: .65rem; }
+.map-surface {
+  height: 100%;
+  transform-origin: var(--map-x, 50%) var(--map-y, 50%);
+  transition: transform 230ms ease-out;
+}
+.route-map[data-map-point] .map-surface { transform: scale(1.55); }
+.route-map[data-map-point="1"] { --map-x: 12.5%; --map-y: 71.6667%; }
+.route-map[data-map-point="2"] { --map-x: 30%; --map-y: 58.3333%; }
+.route-map[data-map-point="3"] { --map-x: 50%; --map-y: 35.8333%; }
+.route-map[data-map-point="4"] { --map-x: 70%; --map-y: 50%; }
+.route-map[data-map-point="5"] { --map-x: 87.5%; --map-y: 25.8333%; }
+.map-overview {
+  min-height: 2.75rem;
+  margin-block-start: .45rem;
+  padding-inline: .75rem;
+  border: 1px solid var(--gold-line);
+  background: var(--deep);
+  color: var(--ivory);
+  font: inherit;
+  cursor: pointer;
+}
+.map-overview[aria-disabled="true"] { color: var(--muted); cursor: default; }

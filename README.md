@@ -85,9 +85,9 @@ Lo Studio ricava gli slot dalle pagine pubbliche. Per aggiungerne uno, usa per e
 
 ### Due riprese dell’Atlante
 
-La Home controlla con lo scroll due sequenze WebP prerenderizzate dello stesso modello 3D. Il poster è il fotogramma zero. I successivi vengono richiesti quando la camera si muove. Il browser conserva al massimo dodici fotogrammi decodificati per ripresa. Con JavaScript o media indisponibili, restano poster, contenuti, CTA e mappa. Le riprese rispondono allo scroll anche con movimento ridotto.
+Home e Il mondo usano i WebP approvati in `assets/atlante/`. Sono panoramiche e zoom 2,5D, con uno stacco al sottosuolo nella Home. Il movimento segue lo scroll in entrambe le direzioni e i fotogrammi vengono richiesti durante la visita. La pagina Il mondo percorre la sequenza costiera al contrario, dalla vista ampia alla foce.
 
-Per rigenerare il concept, esegui `python tools/render_atlas.py` con NumPy e Pillow. Il generatore è uno strumento offline. Il sito esportato ha bisogno soltanto dei WebP in `assets/atlante/` e di `assets/js/atlante.js`. Se cambi il numero dei fotogrammi, aggiorna i conteggi nel generatore, in `index.html`, nelle due allowlist `backend/src/content.mjs` e `backend/scripts/pages_snapshot.py`, quindi riesegui `backend/tests/camera_ui.py` contro l’export statico.
+Per aggiornare un fotogramma, conserva i nomi delle sequenze e il formato WebP, 720 × 576. Se cambia il numero di frame, aggiorna gli attributi nelle pagine e le allowlist di `backend/src/content.mjs` e `backend/scripts/pages_snapshot.py`.
 
 ### Marchio e favicon
 

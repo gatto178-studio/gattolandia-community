@@ -1,6 +1,7 @@
 """Run against the static export so the same camera is exercised without NAS."""
 import argparse
 import ctypes
+from hashlib import sha256
 import os
 from pathlib import Path
 import re
@@ -11,7 +12,7 @@ from playwright.sync_api import expect, sync_playwright
 BASE = os.environ.get("GATTO_TEST_STATIC", "http://127.0.0.1:39880")
 BRAVE = os.environ.get("GATTO_BROWSER", "C:/Program Files/BraveSoftware/Brave-Browser/Application/brave.exe")
 OUT = Path(__file__).with_name("screenshots") / "atlante-camera"
-VIEW = (".hero-sequence", ".world-camera")
+VIEW = (".hero-camera", ".world-camera")
 
 
 def travel(page, selector, point):
@@ -28,6 +29,8 @@ def travel(page, selector, point):
     # Chromium snaps scroll positions to whole CSS pixels.
     actual = page.evaluate("scrollY")
     frame = min(count - 1, max(0, int((actual - y + sticky) / limit * (count - 1) + .5)))
+    if scene.get_attribute("data-reverse") is not None:
+        frame = count - 1 - frame
     expect(scene).to_have_attribute("data-frame", str(frame))
     image = scene.locator("[data-camera-image]")
     expect(image).to_have_attribute("src", re.compile(f"-{frame:03}\\.webp$"))
@@ -54,7 +57,7 @@ def check_scene(page, label, selector=VIEW[0], capture=False):
 
 
 def real_inputs(page, touch):
-    page.evaluate("scrollTo({top:0,behavior:'instant'})")
+    travel(page, VIEW[0], 0)
     scene = page.locator(VIEW[0])
     expect(scene).to_have_attribute("data-frame", "0")
     if touch:
@@ -69,7 +72,7 @@ def real_inputs(page, touch):
         page.mouse.move(900, 600)
         page.mouse.wheel(0, 245)
     expect(scene).not_to_have_attribute("data-frame", "0")
-    page.evaluate("scrollTo({top:0,behavior:'instant'})")
+    travel(page, VIEW[0], 0)
     expect(scene).to_have_attribute("data-frame", "0")
     page.keyboard.press("ArrowDown")
     # Use repeated native key presses to pass the header before entering the run.
@@ -125,8 +128,11 @@ def fallbacks(chromium):
             page.route(re.compile(r"/atlante/isola-(?!000)\d{3}\.webp$"), lambda route: route.abort())
         page.goto(BASE + "/gattolandia-community/")
         if js:
-            page.evaluate("scrollTo({top:230,behavior:'instant'})")
-        expect(page.locator(".hero-sequence")).not_to_have_class(re.compile("camera-ready"))
+            page.locator(VIEW[0]).evaluate("e => scrollTo({top:e.getBoundingClientRect().top+scrollY+180,behavior:'instant'})")
+        if not js:
+            expect(page.locator(VIEW[0])).not_to_have_class(re.compile("camera-ready"))
+        else:
+            expect(page.locator(VIEW[0])).to_have_class(re.compile("camera-ready"))
         expect(page.locator(".hero-island img")).to_have_attribute("src", re.compile("isola-000.webp$"))
         page.get_by_role("link", name="Esplora la roadmap").first.click()
         expect(page).to_have_url(BASE + "/gattolandia-community/roadmap.html")
@@ -164,14 +170,63 @@ def windows_check(chromium):
     browser.close()
 
 
+def approved(playwright):
+    configs = [
+        ("webkit-iphone", playwright.webkit.launch(), playwright.devices["iPhone 13"]),
+        ("chromium-gpu-off-reduce", playwright.chromium.launch(executable_path=BRAVE, args=["--disable-gpu"]),
+         {"viewport": {"width": 1440, "height": 900}, "reduced_motion": "reduce"}),
+    ]
+    for name, browser, options in configs:
+        context = browser.new_context(**options)
+        phone = name.startswith("webkit")
+        page = context.new_page()
+        for prefix in ("/", "/gattolandia-community/"):
+            for path, key, selector in (("", "home", VIEW[0]), ("mondo.html", "mondo", VIEW[1])):
+                assert page.goto(BASE + prefix + path).ok
+                if phone and prefix != "/":
+                    page.set_viewport_size({"width": 390, "height": 600})
+                scene = page.locator(selector)
+                picture = scene.locator("[data-camera-image]")
+                shots, frames = set(), []
+                label = f"{name}-{key}-{'prefix' if prefix != '/' else 'root'}"
+                for point in (0, .5, 1, .5, 0):
+                    frame, _ = travel(page, selector, point)
+                    frames.append(frame)
+                    if len(frames) <= 3:
+                        shots.add(sha256(picture.screenshot(path=OUT / f"{label}-{frame:03}.png")).hexdigest())
+                assert len(shots) == 3 and frames == frames[::-1], (label, frames)
+                assert page.evaluate("document.documentElement.scrollWidth === document.documentElement.clientWidth")
+                print(label, frames, "3 immagini visivamente distinte", flush=True)
+            page.goto(BASE + prefix + "roadmap.html#tappa-2")
+            surface = page.locator(".map-surface")
+            assert surface.evaluate("(e) => getComputedStyle(e).transform") != "none"
+            overview = page.get_by_role("button", name="Vista d’insieme")
+            overview.tap() if phone else overview.press("Enter")
+            expect(page.locator(".route-map")).not_to_have_attribute("data-map-point", "2")
+            pin = page.locator(".pin-3")
+            pin.tap() if phone else pin.press("Enter")
+            expect(page.locator("#tappa-3")).to_be_focused()
+            expect(page.locator(".route-map")).to_have_attribute("data-map-point", "3")
+            page.wait_for_function("""() => document.querySelector(".map-surface").getBoundingClientRect().width >\n                document.querySelector(".route-map").getBoundingClientRect().width * 1.4""")
+            assert surface.bounding_box()["width"] > page.locator(".route-map").bounding_box()["width"] * 1.4
+            overview.tap() if phone else overview.press("Enter")
+            assert page.url.endswith("#tappa-3")
+            print(name, prefix, "roadmap: dettaglio, zoom e ritorno", flush=True)
+        page.close()
+        browser.close()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--clip", action="store_true")
     parser.add_argument("--windows", action="store_true")
+    parser.add_argument("--approved", action="store_true")
     opts = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as p:
-        if opts.clip:
+        if opts.approved:
+            approved(p)
+        elif opts.clip:
             record(p.chromium)
         elif opts.windows:
             windows_check(p.chromium)

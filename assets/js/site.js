@@ -25,7 +25,23 @@ function enableRoadmap(roadmap) {
   const controls = Array.from(toolbar.querySelectorAll("button"));
   const counter = toolbar.querySelector("[data-counter]");
   const status = roadmap.querySelector("[data-stage-status]");
+  const map = roadmap.querySelector(".route-map");
+  const overview = roadmap.querySelector("[data-map-overview]");
+  const zoomEnabled = !roadmap.closest("[data-home-map]");
   let selected = 0;
+
+  function mapPoint(index) {
+    if (!zoomEnabled) return;
+    if (index < 0) delete map.dataset.mapPoint;
+    else map.dataset.mapPoint = String(index + 1);
+    overview.setAttribute("aria-disabled", String(index < 0));
+  }
+
+  overview.hidden = !zoomEnabled;
+  overview.addEventListener("click", () => mapPoint(-1));
+  map.addEventListener("focusin", (event) => {
+    if (map.dataset.mapPoint && event.target.hash !== "#" + stages[selected].id) mapPoint(-1);
+  });
 
   function select(index, announce = false) {
     selected = index;
@@ -50,6 +66,7 @@ function enableRoadmap(roadmap) {
   function syncHash() {
     const index = stages.findIndex((stage) => "#" + stage.id === location.hash);
     select(Math.max(index, 0), roadmap.hasAttribute("data-ready"));
+    mapPoint(index);
   }
 
   function openStage(index) {
@@ -58,6 +75,7 @@ function enableRoadmap(roadmap) {
       history.pushState(null, "", hash);
     }
     select(index, true);
+    mapPoint(index);
   }
 
   links.forEach((link) => {

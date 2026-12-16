@@ -143,7 +143,7 @@ def public_ui(browser):
     page = context.new_page()
     check_connections(page, errors)
     page.goto(BASE + "/")
-    assert travel(page, ".hero-sequence", .5)[0] > 0
+    assert travel(page, ".hero-camera", .5)[0] > 0
     shot(page, "hero-movimento-ridotto")
     page.goto(BASE + "/roadmap.html")
     assert page.locator(".route-map .route").evaluate("(el) => getComputedStyle(el).animationName") == "none"
@@ -337,7 +337,7 @@ def gpu_ui(chromium, options):
         page.set_viewport_size({"width": 360, "height": 800})
         page.reload()
         fit(page)
-        assert travel(page, ".hero-sequence", .5)[0] > 0
+        assert travel(page, ".hero-camera", .5)[0] > 0
         shot(page, "home-mobile-gpu-disabilitata")
         print("Sequenza verificata in Chromium con --disable-gpu")
     finally:
