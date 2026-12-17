@@ -1,9 +1,9 @@
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import { readFile, writeFile, unlink, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import sharp from "sharp";
 import express from "express";
-import { HttpError, refPattern } from "./config.mjs";
+import { HttpError, publicOrigin, refPattern } from "./config.mjs";
 import { consumeLimit, equal, hash, sign } from "./security.mjs";
 import { blankDraft, escape, makeSnapshot, mediaFor, parseDraft, publicationErrors, readTemplates, renderStory, storyMeasures, storySizeCss } from "./content.mjs";
 import { approvedAuthors, ownerByline } from "./access.mjs";
@@ -64,7 +64,7 @@ async function preparation(db, config, identity, draft) {
   const source = await readTemplates();
   const doc = JSON.parse(draft.doc);
   const errors = publicationErrors(doc, source.slots);
-  const previous = await db.get("SELECT id,catalog,gallery FROM releases WHERE status='online' ORDER BY created DESC LIMIT 1");
+  const previous = await db.get("SELECT id,catalog,gallery FROM releases WHERE status='online' ORDER BY created DESC,updated DESC,id DESC LIMIT 1");
   const articles = previous ? JSON.parse(previous.catalog) : [];
   const existing = articles.find((item) => item.id === draft.id);
   if (existing && existing.doc.slug !== doc.slug) errors.push("Lo slug di un articolo online resta stabile.");
@@ -77,7 +77,8 @@ async function preparation(db, config, identity, draft) {
 
 function status(row) {
   if (row.release_status === "pending") return "In pubblicazione";
-  if (row.release_status === "error" && row.release_version === row.version) return "Errore";
+  if (row.release_status === "error" && (row.release_version === row.version || row.release_version < 0)) return "Errore";
+  if (row.retired) return "Ritirato dal sito";
   if (row.release_status === "online" && row.release_version === row.version) return "Online";
   return "Bozza";
 }
@@ -104,9 +105,10 @@ async function validateGallery(db, items) {
   return result;
 }
 
-async function enqueueSnapshot(config, db, { kind, draft, source, catalog, gallery, previous }) {
+async function enqueueSnapshot(config, db, { kind, draft, source, catalog, gallery, previous, releaseVersion = draft.version }) {
   if (await db.get("SELECT id FROM releases WHERE status='pending'")) throw new HttpError(409, "Un deploy è già in corso.");
   const id = randomUUID();
+  // A negative release version marks a retirement event and carries its single-use nonce without a schema migration.
   const { archive, digest } = await makeSnapshot({ source, catalog, gallery, privacy: config.privacy,
     local: config.local, getMedia: async (id) => ({
       record: await db.get("SELECT * FROM media WHERE id=?", id), bytes: await readFile(webpFile(config, id)),
@@ -121,16 +123,41 @@ async function enqueueSnapshot(config, db, { kind, draft, source, catalog, galle
   try {
     result = await db.run(`INSERT OR IGNORE INTO releases
       (id,kind,article,version,status,phase,catalog,gallery,digest,created,updated,next)
-      SELECT ?,?,?,version,'pending','queued',?,?,?,?,?,? FROM ${table}
+      SELECT ?,?,?,?,'pending','queued',?,?,?,?,?,? FROM ${table}
       WHERE id=? AND version=? AND COALESCE((
-        SELECT id FROM releases WHERE status='online' ORDER BY created DESC LIMIT 1
-      ),'')=?`, id, kind, isArticle ? draft.id : null, JSON.stringify(catalog), JSON.stringify(gallery),
-      digest, now, now, now, draft.id, draft.version, previous);
+      SELECT id FROM releases WHERE status='online' ORDER BY created DESC,updated DESC,id DESC LIMIT 1
+      ),'')=? AND (? >= 0 OR NOT EXISTS (
+        SELECT 1 FROM releases WHERE article=? AND version=? AND kind='article'
+      ))`, id, kind, isArticle ? draft.id : null, releaseVersion, JSON.stringify(catalog), JSON.stringify(gallery),
+      digest, now, now, now, draft.id, draft.version, previous, releaseVersion, draft.id, releaseVersion);
   } finally {
     if (!result?.changes) await unlink(path);
   }
   if (!result.changes) throw new HttpError(409, "Lo stato è cambiato mentre generavo lo snapshot. Riprova.");
   return id;
+}
+
+async function retirementState(config, db, identity, draftId) {
+  checkPublishing(config);
+  if (await db.get("SELECT id FROM releases WHERE status='pending'")) {
+    throw new HttpError(409, "Un deploy è già in corso. Attendi il suo esito prima di ritirare l’articolo.");
+  }
+  const draft = await getDraft(db, draftId);
+  const previous = await db.get("SELECT id,digest,catalog,gallery FROM releases WHERE status='online' ORDER BY created DESC,updated DESC,id DESC LIMIT 1");
+  if (!previous) throw new HttpError(409, "Non c’è un rilascio online da cui ritirare l’articolo.");
+  const catalog = JSON.parse(previous.catalog);
+  const article = catalog.find((item) => item.id === draft.id);
+  if (!article || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(article.doc?.slug || "")) {
+    throw new HttpError(409, "L’articolo non è presente nel catalogo online corrente.");
+  }
+  return { draft, previous, catalog, article, identity };
+}
+
+function retirementToken(config, state, nonce) {
+  return sign(config.secret, JSON.stringify([
+    "retire", state.identity.csrf, state.draft.id, state.previous.id, state.previous.digest,
+    JSON.stringify(state.article), nonce,
+  ]));
 }
 
 export async function mountStudio(app, config, db, auth) {
@@ -152,15 +179,19 @@ export async function mountStudio(app, config, db, auth) {
     });
   });
   api.get("/drafts", async (_req, res) => {
-    const rows = await db.all(`SELECT d.*, r.status AS release_status, r.version AS release_version, r.note, r.id AS release_id,
-      EXISTS(SELECT 1 FROM releases public WHERE public.article=d.id AND public.status='online') AS live
+    const current = await db.get("SELECT catalog FROM releases WHERE status='online' ORDER BY created DESC,updated DESC,id DESC LIMIT 1");
+    const live = new Set(JSON.parse(current?.catalog || "[]").map((item) => item.id));
+    const rows = await db.all(`SELECT d.*, r.status AS release_status, r.version AS release_version, r.note, r.id AS release_id
       FROM drafts d LEFT JOIN releases r ON r.id=(
-        SELECT id FROM releases WHERE article=d.id ORDER BY created DESC LIMIT 1
+        SELECT id FROM releases WHERE article=d.id ORDER BY created DESC,updated DESC,id DESC LIMIT 1
       ) ORDER BY d.updated DESC`);
     res.json(rows.map((row) => {
       const doc = JSON.parse(row.doc);
-      return { id: row.id, title: doc.title, updated: row.updated, status: status(row), note: row.note,
-        live: Boolean(row.live), release: row.release_id };
+      const liveNow = live.has(row.id);
+      const retired = !liveNow && row.release_status === "online" && row.release_version < 0;
+      return { id: row.id, title: doc.title, updated: row.updated,
+        status: status({ ...row, live: liveNow, retired }), note: row.note,
+        live: liveNow, release: row.release_id };
     }));
   });
   api.post("/drafts", async (req, res) => {
@@ -263,9 +294,34 @@ export async function mountStudio(app, config, db, auth) {
     res.status(202).json({ id, status: "In pubblicazione", simulated: config.local });
   });
 
+  api.post("/drafts/:id/retire/prepare", auth.owner, async (req, res) => {
+    const state = await retirementState(config, db, req.identity, req.params.id);
+    const nonce = randomInt(1, 2 ** 48);
+    res.json({ title: state.article.doc.title, url: `${publicOrigin}/diario/${state.article.doc.slug}.html`,
+      token: retirementToken(config, state, nonce), release: state.previous.id, nonce });
+  });
+
+  api.post("/drafts/:id/retire", auth.owner, async (req, res) => {
+    if (req.body?.confirm !== true) throw new HttpError(400, "Conferma esplicitamente il ritiro.");
+    const state = await retirementState(config, db, req.identity, req.params.id);
+    const nonce = req.body?.nonce;
+    if (!Number.isSafeInteger(nonce) || nonce < 1 || typeof req.body.token !== "string" ||
+        !equal(retirementToken(config, state, nonce), req.body.token) || req.body.release !== state.previous.id) {
+      throw new HttpError(409, "Il catalogo online è cambiato. Riapri la conferma prima di ritirare.");
+    }
+    if (await db.get("SELECT id FROM releases WHERE article=? AND version=? AND kind='article'", state.draft.id, -nonce)) {
+      throw new HttpError(409, "Questa conferma è già stata usata. Genera una nuova anteprima.");
+    }
+    const source = await readTemplates();
+    const catalog = state.catalog.filter((item) => item.id !== state.draft.id);
+    const id = await enqueueSnapshot(config, db, { kind: "article", draft: state.draft, source, catalog,
+      gallery: JSON.parse(state.previous.gallery || "[]"), previous: state.previous.id, releaseVersion: -nonce });
+    res.status(202).json({ id, status: "In pubblicazione", simulated: config.local });
+  });
+
   async function galleryState() {
     const draft = await db.get("SELECT * FROM gallery_draft WHERE id=1");
-    const previous = await db.get("SELECT id,catalog FROM releases WHERE status='online' ORDER BY created DESC LIMIT 1");
+    const previous = await db.get("SELECT id,catalog FROM releases WHERE status='online' ORDER BY created DESC,updated DESC,id DESC LIMIT 1");
     return { draft, previous };
   }
   const galleryToken = (identity, draft, previous) => sign(config.secret,
@@ -304,7 +360,7 @@ export async function mountStudio(app, config, db, auth) {
 
   let cached;
   return async () => {
-    const latest = await db.get("SELECT id,digest FROM releases WHERE status='online' ORDER BY created DESC LIMIT 1");
+    const latest = await db.get("SELECT id,digest FROM releases WHERE status='online' ORDER BY created DESC,updated DESC,id DESC LIMIT 1");
     if (!latest) return null;
     if (cached?.id === latest.id) return cached.archive;
     const archive = await readFile(snapshotFile(config, latest.id));

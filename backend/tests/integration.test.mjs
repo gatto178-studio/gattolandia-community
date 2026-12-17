@@ -448,6 +448,135 @@ test("NAS locale e snapshot statici", async (t) => {
     assert.ok(published[`assets/galleria/${cover.id}.webp`]);
     assert.match(Buffer.from(published["galleria.html"]).toString(), /Fixture di gioco/);
   });
+
+  await t.test("ritiro editoriale usa il catalogo online, conserva dati e consente il ripristino", async () => {
+    const adminMarkup = await readFile(new URL("../admin/index.html", import.meta.url), "utf8");
+    const adminClient = await readFile(new URL("../admin/admin.js", import.meta.url), "utf8");
+    assert.match(adminMarkup, /id="retire-article"[^>]*hidden>Ritira dal sito/);
+    assert.match(adminClient, /identity\?\.role !== "owner"[\s\S]*!current\?\.live/);
+    assert.match(adminClient, /La pagina non sarà più pubblica\. La bozza e le revisioni restano in Studio\./);
+    assert.match(adminClient, /if \(!confirmed\) return;/);
+    const articlePath = (id) => `/api/studio/drafts/${id}`;
+    const online = async () => (await service.db.get("SELECT id,catalog FROM releases WHERE status='online' ORDER BY created DESC,updated DESC,id DESC LIMIT 1"));
+    const currentBefore = await online();
+    const catalogBefore = JSON.parse(currentBefore.catalog);
+    assert.equal(catalogBefore.length, 2);
+    assert.ok(catalogBefore.some((item) => item.id === draft.id));
+    const second = catalogBefore.find((item) => item.id !== draft.id);
+    assert.ok(second);
+    const firstRetire = articlePath(draft.id);
+    const csrfMissing = api(service, { cookie: ownerSession.cookie });
+    assert.equal((await csrfMissing(firstRetire + "/retire/prepare", { method: "POST" })).status, 403);
+    assert.equal((await csrfMissing(firstRetire + "/retire", { method: "POST", data: { confirm: true } })).status, 403);
+    const editorRetire = api(service, await login(service, "editor"));
+    assert.equal((await editorRetire(firstRetire + "/retire/prepare", { method: "POST" })).status, 403);
+    assert.equal((await editorRetire(firstRetire + "/retire", { method: "POST", data: { confirm: true } })).status, 403);
+
+    const releaseCount = async () => (await service.db.get("SELECT COUNT(*) AS n FROM releases")).n;
+    const countBeforePreview = await releaseCount();
+    const stale = (await owner(firstRetire + "/retire/prepare", { method: "POST" }));
+    assert.equal(stale.status, 200);
+    assert.equal(stale.value.title, "Fixture successiva");
+    assert.equal(stale.value.url, "https://gattolandia.gattogamer178.it/diario/fixture-immaginaria.html");
+    assert.equal(await releaseCount(), countBeforePreview, "l’anteprima non crea una release");
+
+    // Un rilascio Galleria intervenuto dopo l’anteprima rende obsoleta la conferma.
+    const galleryState = (await owner("/api/studio/gallery")).value;
+    const gallerySaved = await owner("/api/studio/gallery", { method: "PUT",
+      data: { version: galleryState.version, items: galleryState.items } });
+    assert.equal(gallerySaved.status, 200);
+    const galleryPrepared = (await owner("/api/studio/gallery/prepare", { method: "POST" })).value;
+    const galleryRelease = await owner("/api/studio/gallery/publish", { method: "POST", data: { ...galleryPrepared, confirm: true } });
+    assert.equal(galleryRelease.status, 202);
+    await eventually(async () => (await service.db.get("SELECT status FROM releases WHERE id=?", galleryRelease.value.id))?.status === "online", "rilascio Galleria prima del ritiro");
+    assert.equal((await owner(firstRetire + "/retire", { method: "POST",
+      data: { confirm: true, token: stale.value.token, release: stale.value.release, nonce: stale.value.nonce } })).status, 409);
+    assert.equal((await owner("/api/studio/drafts")).value.find((item) => item.id === draft.id).live, true);
+
+    const baselineArchive = (await api(service)("/local/export.zip")).value;
+    const versionsBefore = await service.db.get("SELECT COUNT(*) AS n FROM versions WHERE id=?", draft.id);
+    const mediaBefore = await service.db.get("SELECT COUNT(*) AS n FROM media");
+    failRelease = true;
+    const prepared = (await owner(firstRetire + "/retire/prepare", { method: "POST" })).value;
+    const body = { confirm: true, token: prepared.token, release: prepared.release, nonce: prepared.nonce };
+    const doubleClick = await Promise.all([
+      owner(firstRetire + "/retire", { method: "POST", data: body }),
+      owner(firstRetire + "/retire", { method: "POST", data: body }),
+    ]);
+    assert.deepEqual(doubleClick.map((response) => response.status).sort(), [202, 409]);
+    const retireRelease = doubleClick.find((response) => response.status === 202).value.id;
+    await eventually(async () => (await service.db.get("SELECT status FROM releases WHERE id=?", retireRelease))?.status === "error", "deploy ritiro fallito");
+    assert.deepEqual((await api(service)("/local/export.zip")).value, baselineArchive, "il deploy fallito lascia online lo snapshot precedente");
+    const failedState = (await owner("/api/studio/drafts")).value.find((item) => item.id === draft.id);
+    assert.equal(failedState.live, true);
+    assert.equal(failedState.status, "Errore");
+    assert.equal((await owner(firstRetire + "/retire", { method: "POST", data: body })).status, 409, "un token già consumato non crea un secondo ritiro");
+
+    failRelease = false;
+    const retry = (await owner(firstRetire + "/retire/prepare", { method: "POST" })).value;
+    const accepted = await owner(firstRetire + "/retire", { method: "POST",
+      data: { confirm: true, token: retry.token, release: retry.release, nonce: retry.nonce } });
+    assert.equal(accepted.status, 202);
+    await eventually(async () => (await service.db.get("SELECT status FROM releases WHERE id=?", accepted.value.id))?.status === "online", "ritiro del primo articolo");
+    assert.equal((await owner(firstRetire + "/retire", { method: "POST", data: body })).status, 409);
+    const afterFirst = unzipSync((await api(service)("/local/export.zip")).value);
+    const html = (path) => Buffer.from(afterFirst[path]).toString("utf8");
+    assert.equal(afterFirst["diario/fixture-immaginaria.html"], undefined);
+    assert.ok(afterFirst[`diario/${second.doc.slug}.html`]);
+    assert.ok(afterFirst[`assets/galleria/${cover.id}.webp`]);
+    assert.match(html("galleria.html"), /Fixture di gioco/);
+    for (const path of ["index.html", "mondo.html", "diario.html", "segui.html", "sitemap.xml"]) {
+      assert.doesNotMatch(html(path), /fixture-immaginaria/);
+    }
+    assert.equal((await api(service)("/local/site/diario/fixture-immaginaria.html")).status, 404);
+    const listed = (await owner("/api/studio/drafts")).value.find((item) => item.id === draft.id);
+    assert.equal(listed.live, false);
+    assert.equal(listed.status, "Ritirato dal sito");
+    assert.ok(await service.db.get("SELECT id FROM drafts WHERE id=?", draft.id));
+    assert.equal((await service.db.get("SELECT COUNT(*) AS n FROM versions WHERE id=?", draft.id)).n, versionsBefore.n);
+    assert.equal((await service.db.get("SELECT COUNT(*) AS n FROM media")).n, mediaBefore.n);
+
+    // Una release Galleria successiva deve partire dall’ultimo catalogo, senza rianimare l’articolo ritirato.
+    const galleryAfterState = (await owner("/api/studio/gallery")).value;
+    await owner("/api/studio/gallery", { method: "PUT", data: { version: galleryAfterState.version, items: galleryAfterState.items } });
+    const galleryAfterPrepared = (await owner("/api/studio/gallery/prepare", { method: "POST" })).value;
+    const galleryAfter = await owner("/api/studio/gallery/publish", { method: "POST",
+      data: { ...galleryAfterPrepared, confirm: true } });
+    assert.equal(galleryAfter.status, 202);
+    await eventually(async () => (await service.db.get("SELECT status FROM releases WHERE id=?", galleryAfter.value.id))?.status === "online", "Galleria dopo ritiro");
+    const afterGallery = unzipSync((await api(service)("/local/export.zip")).value);
+    assert.equal(afterGallery["diario/fixture-immaginaria.html"], undefined);
+    assert.ok(afterGallery[`assets/galleria/${cover.id}.webp`]);
+    const retiredStateAfterGallery = (await owner("/api/studio/drafts")).value.find((item) => item.id === draft.id);
+    assert.equal(retiredStateAfterGallery.live, false);
+    assert.equal(retiredStateAfterGallery.status, "Ritirato dal sito");
+
+    // Il ritiro dell’ultimo articolo lascia lo stato vuoto e la stessa bozza può essere ripubblicata.
+    const secondPath = articlePath(second.id);
+    const secondDraft = (await owner(secondPath)).value;
+    const emptyPreview = (await owner(secondPath + "/retire/prepare", { method: "POST" })).value;
+    assert.equal(emptyPreview.url, `https://gattolandia.gattogamer178.it/diario/${secondDraft.doc.slug}.html`);
+    assert.equal(await releaseCount(), countBeforePreview + 4, "la sola anteprima del ritiro finale non crea una release");
+    const emptyRelease = await owner(secondPath + "/retire", { method: "POST",
+      data: { confirm: true, token: emptyPreview.token, release: emptyPreview.release, nonce: emptyPreview.nonce } });
+    assert.equal(emptyRelease.status, 202);
+    await eventually(async () => (await service.db.get("SELECT status FROM releases WHERE id=?", emptyRelease.value.id))?.status === "online", "ritiro ultimo articolo");
+    const emptySite = unzipSync((await api(service)("/local/export.zip")).value);
+    for (const path of ["index.html", "mondo.html", "diario.html", "segui.html", "sitemap.xml"]) {
+      assert.doesNotMatch(Buffer.from(emptySite[path]).toString("utf8"), /fixture-immaginaria|seconda-fixture/);
+    }
+    assert.equal(emptySite["diario/seconda-fixture.html"], undefined);
+    assert.ok(emptySite[`assets/galleria/${cover.id}.webp`]);
+    assert.equal((await owner("/api/studio/drafts")).value.find((item) => item.id === second.id).status, "Ritirato dal sito");
+    const republish = (await owner(secondPath + "/prepare", { method: "POST" })).value;
+    const republished = await owner(secondPath + "/publish", { method: "POST", data: { ...republish, confirm: true } });
+    assert.equal(republished.status, 202);
+    await eventually(async () => (await service.db.get("SELECT status FROM releases WHERE id=?", republished.value.id))?.status === "online", "ripubblicazione stesso slug");
+    const restored = unzipSync((await api(service)("/local/export.zip")).value);
+    assert.ok(restored["diario/seconda-fixture.html"]);
+    assert.match(Buffer.from(restored["sitemap.xml"]).toString("utf8"), /diario\/seconda-fixture\.html/);
+    assert.equal((await owner("/api/studio/drafts")).value.find((item) => item.id === second.id).status, "Online");
+  });
 });
 
 test("profilo senza integrazioni: invii e dispatch disabilitati", async () => {

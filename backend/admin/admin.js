@@ -22,6 +22,7 @@ let previewRequest = 0;
 let uploadType;
 let insertion;
 let prepared;
+let retiring = false;
 let expanded = false;
 let previousPanes;
 
@@ -97,6 +98,13 @@ function renderList() {
   if (selected) Array.from(list.querySelectorAll("[data-draft]")).find((item) => item.dataset.draft === selected)?.focus({ preventScroll: true });
 }
 
+function syncRetireAction() {
+  const control = get("#retire-article");
+  const current = draft && drafts.find((item) => item.id === draft.id);
+  control.hidden = identity?.role !== "owner" || !identity.publishing || !current?.live || current.status === "In pubblicazione";
+  control.disabled = retiring;
+}
+
 async function reloadList() {
   const updated = await studio("/drafts");
   if (JSON.stringify(updated) !== JSON.stringify(drafts)) {
@@ -104,6 +112,7 @@ async function reloadList() {
     get("#local-site").hidden = !identity.local || !drafts.some((item) => item.live);
     renderList();
   }
+  syncRetireAction();
 }
 
 function renderSlots() {
@@ -342,6 +351,7 @@ function useDraft(value) {
   renderSections();
   renderList();
   renderPreview();
+  syncRetireAction();
   if (get("#revision-panel").open) safe(loadVersions);
   announce("Bozza salvata · revisione " + draft.version);
 }
@@ -442,6 +452,24 @@ async function publish() {
   } catch (error) {
     get("#publish-note").textContent = error.message;
     get("#accept-publish").checked = false;
+  }
+}
+
+async function retireArticle() {
+  if (!draft || retiring) return;
+  retiring = true;
+  syncRetireAction();
+  try {
+    const prepared = await studio(`/drafts/${draft.id}/retire/prepare`, { method: "POST" });
+    const confirmed = window.confirm(`Ritirare dal sito “${prepared.title}”?\n\n${prepared.url}\n\nLa pagina non sarà più pubblica. La bozza e le revisioni restano in Studio.`);
+    if (!confirmed) return;
+    const result = await studio(`/drafts/${draft.id}/retire`, { method: "POST",
+      data: { confirm: true, token: prepared.token, release: prepared.release, nonce: prepared.nonce } });
+    announce(result.simulated ? "Ritiro in pubblicazione (simulazione)." : "Ritiro in pubblicazione. Attendo la conferma del runner.");
+    await reloadList();
+  } finally {
+    retiring = false;
+    syncRetireAction();
   }
 }
 
@@ -553,6 +581,7 @@ get("#author").addEventListener("change", (event) => {
   changed();
 });
 get("#prepare").addEventListener("click", () => safe(preparePublish));
+get("#retire-article").addEventListener("click", () => safe(retireArticle));
 get("#cancel-publish").addEventListener("click", () => dialog.close());
 get("#accept-publish").addEventListener("change", (event) => { get("#confirm-publish").disabled = !event.target.checked; });
 get("#confirm-publish").addEventListener("click", () => safe(publish));
