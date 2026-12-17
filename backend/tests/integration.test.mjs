@@ -112,6 +112,126 @@ test("migrazione v3 mantiene rilasci e riferimenti", async () => {
   } finally { await db.close(); }
 });
 
+test("cestini Studio e archivio owner usano stato/versione correnti senza migrazione o invii", async () => {
+  const data = await mkdtemp(join(work, "studio-trash-"));
+  const service = await start(localConfig({ data, tick: 10000 }));
+  try {
+    const owner = api(service, await login(service, "owner"));
+    const editor = api(service, await login(service, "editor"));
+    const releasesBefore = await service.db.get("SELECT COUNT(*) AS n FROM releases");
+    const article = (await owner("/api/studio/drafts", { method: "POST" })).value;
+    const doc = { ...article.doc, title: "Bozza cestino", slug: "bozza-cestino", summary: "Prova" };
+    assert.equal((await owner("/api/studio/drafts/" + article.id, {
+      method: "PUT", data: { version: article.version, doc },
+    })).status, 200);
+    const current = (await owner("/api/studio/drafts")).value.find((row) => row.id === article.id);
+    assert.equal(current.trashable, true);
+    assert.equal((await editor("/api/studio/drafts/" + article.id + "/trash", {
+      method: "POST", data: { version: current.version, confirm: true },
+    })).status, 403);
+    assert.equal((await owner("/api/studio/drafts/" + article.id + "/trash", {
+      method: "POST", data: { version: current.version, confirm: true }, headers: { "X-CSRF-Token": "invalid" },
+    })).status, 403);
+    assert.equal((await owner("/api/studio/drafts/" + article.id + "/trash", {
+      method: "POST", data: { version: current.version - 1, confirm: true },
+    })).status, 409);
+    assert.ok(await service.db.get("SELECT id FROM drafts WHERE id=?", article.id), "una conferma non valida non cambia i dati");
+    const double = await Promise.all([1, 2].map(() => owner("/api/studio/drafts/" + article.id + "/trash", {
+      method: "POST", data: { version: current.version, confirm: true },
+    })));
+    assert.equal(double.filter((response) => response.status === 204).length, 1);
+    assert.ok(double.every((response) => [204, 404, 409].includes(response.status)));
+    assert.equal((await service.db.get("SELECT COUNT(*) AS n FROM versions WHERE id=?", article.id)).n, 0);
+    assert.equal((await service.db.get("SELECT COUNT(*) AS n FROM releases")).n, releasesBefore.n, "cestinare non accoda Pages");
+
+    const png = await sharp({ create: { width: 3, height: 3, channels: 3, background: "#247b71" } }).png().toBuffer();
+    const uploaded = await owner("/api/studio/media", {
+      method: "POST", body: png, headers: { "Content-Type": "application/octet-stream" },
+    });
+    const gallery = (await owner("/api/studio/gallery")).value;
+    const item = { id: uploaded.value.id, kind: "concept", alt: "Immagine di prova", caption: "", estuary: false };
+    assert.equal((await owner("/api/studio/gallery", {
+      method: "PUT", data: { version: gallery.version, items: [item] },
+    })).status, 200);
+    const savedGallery = (await owner("/api/studio/gallery")).value;
+    const sharedArticle = randomUUID();
+    const sharedDoc = JSON.stringify({ cover: { id: item.id } });
+    await service.db.batch([
+      { method: "run", sql: "INSERT INTO drafts VALUES(?,1,?,?)", params: [sharedArticle, sharedDoc, 1] },
+      { method: "run", sql: "INSERT INTO versions VALUES(?,1,?,?,?)", params: [sharedArticle, sharedDoc, "fixture", 1] },
+    ]);
+    assert.equal((await editor("/api/studio/gallery/" + item.id + "/trash", {
+      method: "POST", data: { version: savedGallery.version, confirm: true },
+    })).status, 403);
+    assert.equal((await owner("/api/studio/gallery/" + item.id + "/trash", {
+      method: "POST", data: { version: savedGallery.version, confirm: true }, headers: { "X-CSRF-Token": "invalid" },
+    })).status, 403);
+    assert.equal((await owner("/api/studio/gallery/" + item.id + "/trash", {
+      method: "POST", data: { version: savedGallery.version - 1, confirm: true },
+    })).status, 409);
+    assert.equal((await owner("/api/studio/gallery/" + item.id + "/trash", {
+      method: "POST", data: { version: savedGallery.version, confirm: true },
+    })).status, 409, "un media usato da una bozza non si cestina");
+    await service.db.batch([
+      { method: "run", sql: "DELETE FROM versions WHERE id=?", params: [sharedArticle] },
+      { method: "run", sql: "DELETE FROM drafts WHERE id=?", params: [sharedArticle] },
+    ]);
+    const removed = await owner("/api/studio/gallery/" + item.id + "/trash", {
+      method: "POST", data: { version: savedGallery.version, confirm: true },
+    });
+    assert.equal(removed.status, 204);
+    assert.ok(await service.db.get("SELECT id FROM media WHERE id=?", item.id), "il cestino non cancella il file media");
+    assert.equal((await service.db.get("SELECT doc FROM gallery_draft WHERE id=1")).doc, "[]");
+
+    const draftId = randomUUID();
+    await service.db.run("INSERT INTO announcements(id,title,body,article,updated) VALUES(?,?,?,?,?)",
+      draftId, "Annuncio bozza", "Testo di prova", "", 101);
+    await service.db.run("INSERT INTO notice_jobs(id,kind,actor,generation,announcement,created,next,preview_doc) VALUES(?,?,?,?,?,?,?,?)",
+      randomUUID(), "preview", "855094337985314817", "", draftId, 101, 101, JSON.stringify({ title: "Anteprima", body: "Solo fixture", article: "" }));
+    assert.equal((await editor("/api/studio/announcements/" + draftId + "/trash", {
+      method: "POST", data: { version: 101, confirm: true },
+    })).status, 403);
+    assert.equal((await owner("/api/studio/announcements/" + draftId + "/trash", {
+      method: "POST", data: { version: 100, confirm: true },
+    })).status, 409);
+    assert.equal((await owner("/api/studio/announcements/" + draftId + "/trash", {
+      method: "POST", data: { version: 101, confirm: false },
+    })).status, 409);
+    assert.equal((await owner("/api/studio/announcements/" + draftId, {
+      method: "PUT", data: { version: 100, title: "Bozza aggiornata", body: "Testo di prova", article: "" },
+    })).status, 409, "una versione concorrente viene rifiutata");
+    const currentAnnouncement = (await owner("/api/studio/announcements")).value.rows.find((row) => row.id === draftId);
+    assert.equal((await owner("/api/studio/announcements/" + draftId + "/trash", {
+      method: "POST", data: { version: currentAnnouncement.updated, confirm: true },
+    })).status, 204);
+    assert.ok(await service.db.get("SELECT id FROM notice_jobs WHERE announcement IS NULL AND kind='preview'"),
+      "la cronologia della prova resta senza trattenere la bozza");
+
+    const sentId = randomUUID();
+    await service.db.run("INSERT INTO announcements(id,title,body,article,status,updated) VALUES(?,?,?,?,?,?)",
+      sentId, "Annuncio inviato", "Fixture conclusa", "", "queued", 202);
+    await service.db.run("INSERT INTO notice_jobs(id,kind,actor,generation,announcement,state,created,next) VALUES(?,?,?,?,?,?,?,?)",
+      randomUUID(), "announcement", "fixture-subscriber", "generation", sentId, "accepted", 202, 202);
+    assert.equal((await owner("/api/studio/announcements/" + sentId + "/archive", {
+      method: "POST", data: { version: 202, confirm: true },
+    })).status, 204);
+    assert.equal((await service.db.get("SELECT status FROM announcements WHERE id=?", sentId)).status, "archived");
+    const runningId = randomUUID();
+    await service.db.run("INSERT INTO announcements(id,title,body,article,status,updated) VALUES(?,?,?,?,?,?)",
+      runningId, "Annuncio in coda", "Fixture in corso", "", "queued", 303);
+    await service.db.run("INSERT INTO notice_jobs(id,kind,actor,generation,announcement,state,created,next) VALUES(?,?,?,?,?,?,?,?)",
+      randomUUID(), "announcement", "fixture-subscriber-2", "generation", runningId, "queued", 303, 303);
+    assert.equal((await owner("/api/studio/announcements/" + runningId + "/archive", {
+      method: "POST", data: { version: 303, confirm: true },
+    })).status, 409, "non si archivia mentre una consegna è accodata");
+    assert.equal((await owner("/api/studio/announcements/" + sentId + "/archive", {
+      method: "POST", data: { version: 202, confirm: true },
+    })).status, 409, "la seconda conferma non modifica un annuncio già archiviato");
+    assert.equal((await service.db.get("PRAGMA user_version")).user_version, 4);
+    assert.equal((await service.db.get("SELECT COUNT(*) AS n FROM releases")).n, releasesBefore.n);
+  } finally { await service.stop(); }
+});
+
 test("Galleria su database nuovo senza articolo", async () => {
   const data = await mkdtemp(join(work, "gallery-empty-"));
   const service = await start(localConfig({ data, tick: 40 }));
@@ -433,6 +553,11 @@ test("NAS locale e snapshot statici", async (t) => {
     assert.equal(response.status, 202, JSON.stringify(response.value));
     assert.equal((await owner(path + "/publish", { method: "POST", data: { ...prepared, confirm: true } })).status, 409);
     await eventually(async () => (await service.db.get("SELECT status FROM releases WHERE id=?", response.value.id)).status === "online", "Galleria online simulata");
+    const liveGallery = (await owner("/api/studio/gallery")).value;
+    assert.ok(liveGallery.liveItems.some((entry) => entry.id === cover.id));
+    assert.equal((await owner("/api/studio/gallery/" + cover.id + "/trash", {
+      method: "POST", data: { version: liveGallery.version, confirm: true },
+    })).status, 409, "un elemento online non entra nel cestino");
     const exported = unzipSync((await api(service)("/local/export.zip")).value);
     assert.ok(exported["diario/fixture-immaginaria.html"]);
     assert.ok(exported[`assets/galleria/${cover.id}.webp`]);
@@ -550,6 +675,10 @@ test("NAS locale e snapshot statici", async (t) => {
     const retiredStateAfterGallery = (await owner("/api/studio/drafts")).value.find((item) => item.id === draft.id);
     assert.equal(retiredStateAfterGallery.live, false);
     assert.equal(retiredStateAfterGallery.status, "Ritirato dal sito");
+    assert.equal(retiredStateAfterGallery.trashable, false);
+    assert.equal((await owner("/api/studio/drafts/" + draft.id + "/trash", {
+      method: "POST", data: { version: retiredStateAfterGallery.version, confirm: true },
+    })).status, 409, "un articolo ritirato resta recuperabile e non entra nel cestino");
 
     // Il ritiro dell’ultimo articolo lascia lo stato vuoto e la stessa bozza può essere ripubblicata.
     const secondPath = articlePath(second.id);

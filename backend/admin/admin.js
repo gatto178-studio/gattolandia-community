@@ -25,6 +25,10 @@ let prepared;
 let retiring = false;
 let expanded = false;
 let previousPanes;
+let galleryPanel;
+let ownerPanel;
+let activeSection = "diario";
+let switchingSection = false;
 
 function announce(message, error = false) {
   status.textContent = message;
@@ -64,9 +68,12 @@ function renderList() {
   const selected = document.activeElement?.dataset.draft;
   const list = get("#draft-list");
   list.replaceChildren();
+  list.dataset.empty = String(drafts.length === 0);
+  get("#draft-count").textContent = drafts.length + " articoli";
   for (const item of drafts) {
     if (filter === "online" && !item.live) continue;
-    if (filter === "draft" && item.status === "Online") continue;
+    if (filter === "draft" && (item.status === "Online" || item.status === "Ritirato dal sito")) continue;
+    if (filter === "retired" && item.status !== "Ritirato dal sito") continue;
     const li = document.createElement("li");
     const control = button(item.title || "Senza titolo", () => safe(() => open(item.id)));
     control.dataset.draft = item.id;
@@ -88,6 +95,31 @@ function renderList() {
       control.append(run);
     }
     li.append(control);
+    if (identity?.role === "owner" && item.trashable && item.status === "Bozza") {
+      const trash = button("Cestina bozza", () => safe(async () => {
+        await flush();
+        const current = await studio("/drafts/" + item.id);
+        if (!await confirmAction("Cestina articolo", "Rimuove “" + (item.title || "Senza titolo") +
+          "” e le sue revisioni dalla bozza. I file media non vengono cancellati.")) return;
+        const selected = draft?.id === item.id;
+        await studio("/drafts/" + item.id + "/trash", {
+          method: "POST", data: { version: current.version, confirm: true },
+        });
+        if (selected) {
+          draft = undefined;
+          dirty = false;
+          get("#draft-fields").hidden = true;
+          get("#editor-empty").hidden = false;
+          get("#prepare").disabled = true;
+          if (paneQuery.matches) showPane("library");
+        }
+        announce("Bozza cestinata. I file media restano conservati.");
+        await reloadList();
+      }));
+      trash.classList.add("danger-action");
+      trash.setAttribute("aria-label", "Cestina articolo " + (item.title || "senza titolo"));
+      li.append(trash);
+    }
     list.append(li);
   }
   if (!list.children.length) {
@@ -103,6 +135,58 @@ function syncRetireAction() {
   const current = draft && drafts.find((item) => item.id === draft.id);
   control.hidden = identity?.role !== "owner" || !identity.publishing || !current?.live || current.status === "In pubblicazione";
   control.disabled = retiring;
+}
+
+function confirmAction(title, message) {
+  const prompt = get("#action-confirm");
+  get("#action-confirm-title").textContent = title;
+  get("#action-confirm-message").textContent = message;
+  return new Promise((resolve) => {
+    const accept = get("#action-accept");
+    const cancel = get("#action-cancel");
+    const done = () => resolve(prompt.returnValue === "confirm");
+    prompt.addEventListener("close", done, { once: true });
+    accept.onclick = () => prompt.close("confirm");
+    cancel.onclick = () => prompt.close("cancel");
+    prompt.returnValue = "";
+    prompt.showModal();
+    cancel.focus();
+  });
+}
+
+async function selectSection(name, { pushHistory = false } = {}) {
+  if (!["diario", "galleria", "annunci"].includes(name) || (name === "annunci" && identity?.role !== "owner")) name = "diario";
+  if (name === activeSection) {
+    if (location.hash !== "#" + name) window.history.replaceState(null, "", "#" + name);
+    return;
+  }
+  if (switchingSection) return;
+  switchingSection = true;
+  try {
+    if (activeSection === "diario") await flush();
+    else {
+      const panel = activeSection === "galleria" ? galleryPanel : ownerPanel;
+      if (panel?.beforeLeave && !await panel.beforeLeave()) {
+        const current = new URL(location.href);
+        current.hash = activeSection;
+        window.history.replaceState(null, "", current);
+        return;
+      }
+    }
+    ownerPanel?.onLeave?.();
+    activeSection = name;
+    document.querySelectorAll("[data-studio-section]").forEach((section) => { section.hidden = section.dataset.studioSection !== name; });
+    document.querySelectorAll("[data-studio-link]").forEach((link) => {
+      if (link.dataset.studioLink === name) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    });
+    if (pushHistory) window.history.pushState(null, "", "#" + name);
+    const panel = name === "galleria" ? galleryPanel : name === "annunci" ? ownerPanel : null;
+    await panel?.onEnter?.();
+    if (name !== "diario") get("#section-" + name).querySelector("h1").focus({ preventScroll: true });
+  } catch (error) {
+    announce(error.message, true);
+  } finally { switchingSection = false; }
 }
 
 async function reloadList() {
@@ -404,11 +488,23 @@ async function open(id) {
   if (id === draft?.id) return;
   await flush();
   useDraft(await studio("/drafts/" + id));
+  if (paneQuery.matches) showPane("editor");
 }
 
 function togglePane(control, visible) {
   get("#" + control.dataset.pane).hidden = !visible;
   control.setAttribute("aria-expanded", String(visible));
+}
+
+const paneQuery = window.matchMedia("(max-width: 52rem)");
+function showPane(name) {
+  if (expanded) setExpanded(false);
+  all("[data-pane]").forEach((control) => togglePane(control, control.dataset.pane === name));
+}
+function syncPaneLayout() {
+  if (expanded) setExpanded(false);
+  if (paneQuery.matches) showPane(drafts.length ? (draft ? "editor" : "library") : "editor");
+  else all("[data-pane]").forEach((control) => togglePane(control, true));
 }
 
 function setExpanded(next) {
@@ -467,6 +563,7 @@ async function retireArticle() {
       data: { confirm: true, token: prepared.token, release: prepared.release, nonce: prepared.nonce } });
     announce(result.simulated ? "Ritiro in pubblicazione (simulazione)." : "Ritiro in pubblicazione. Attendo la conferma del runner.");
     await reloadList();
+    if (paneQuery.matches) showPane("library");
   } finally {
     retiring = false;
     syncRetireAction();
@@ -478,14 +575,27 @@ async function initialize() {
   get("#identity").textContent = (identity.local ? "Simulazione · " : "Discord · ") + (identity.role === "owner" ? "Owner" : "Editor");
   get("#prepare").hidden = identity.role !== "owner" || !identity.publishing;
   get("#prepare").disabled = !draft;
-  mountGallery({ studio, identity });
+  galleryPanel = mountGallery({ studio, identity, confirmAction });
   announce("Sessione attiva.");
   if (identity.role === "owner") {
     const { mountOwnerPanels } = await import("/studio/owner.js");
-    mountOwnerPanels({ studio, safe, onAccess: async () => { identity.authors = (await studio("/session")).authors; } });
+    ownerPanel = mountOwnerPanels({ studio, safe, confirmAction, onAccess: async () => { identity.authors = (await studio("/session")).authors; } });
   }
   await reloadList();
   renderList();
+  syncPaneLayout();
+  paneQuery.addEventListener("change", syncPaneLayout);
+  const initial = location.hash.slice(1);
+  if (initial && initial !== "diario") await selectSection(initial);
+  document.querySelectorAll("[data-studio-link]").forEach((link) => link.addEventListener("click", async (event) => {
+    event.preventDefault();
+    await selectSection(link.dataset.studioLink, { pushHistory: true });
+  }));
+  window.addEventListener("popstate", () => selectSection(location.hash.slice(1) || "diario"));
+  window.addEventListener("hashchange", () => {
+    const name = location.hash.slice(1) || "diario";
+    if (name !== activeSection) selectSection(name);
+  });
   setInterval(() => { reloadList().catch(() => {}); }, 2500);
 }
 
@@ -493,18 +603,24 @@ get("#new-draft").addEventListener("click", () => safe(async () => {
   await flush();
   useDraft(await studio("/drafts", { method: "POST" }));
   await reloadList();
+  if (paneQuery.matches) showPane("editor");
   get("#title").focus();
 }));
 for (const field of formFields) get("#" + field).addEventListener("input", (event) => {
   draft.doc[field] = event.target.value;
   changed();
 });
-for (const item of all("[data-filter]")) item.addEventListener("click", () => {
+for (const item of all("[data-filter]")) item.addEventListener("click", () => safe(async () => {
+  await flush();
   filter = item.dataset.filter;
   all("[data-filter]").forEach((control) => control.setAttribute("aria-pressed", String(control === item)));
   renderList();
-});
+}));
 for (const control of all("[data-pane]")) control.addEventListener("click", () => {
+  if (paneQuery.matches) {
+    showPane(control.dataset.pane);
+    return;
+  }
   const wasVisible = control.getAttribute("aria-expanded") === "true";
   if (expanded) setExpanded(false);
   const openCount = all('[data-pane][aria-expanded="true"]').length;

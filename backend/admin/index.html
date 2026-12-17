@@ -15,32 +15,36 @@
   <header class="studio-header">
     <a class="studio-brand" href="/admin/">Gattolandia Studio</a>
     <p id="save-status" role="status">Apertura dello Studio…</p>
+    <nav class="studio-sections" aria-label="Sezioni Studio">
+      <a href="#diario" data-studio-link="diario" aria-current="page">Diario</a>
+      <a href="#galleria" data-studio-link="galleria">Galleria</a>
+      <a href="#annunci" data-studio-link="annunci" id="announcements-open" hidden>Annunci</a>
+    </nav>
     <div class="studio-controls studio-account">
       <span id="identity"></span>
       <a class="text-link" id="local-site" href="/local/site/" hidden>Vedi sito simulato</a>
-      <button class="studio-button" id="retire-article" type="button" hidden>Ritira dal sito</button>
       <button class="studio-button" id="access-open" type="button" hidden>Accessi Studio</button>
-      <button class="studio-button" id="gallery-open" type="button">Galleria</button>
-      <button class="studio-button" id="announcements-open" type="button" hidden>Annunci</button>
       <button class="studio-button" id="logout" type="button">Esci</button>
-      <button class="button primary publish-action" id="prepare" type="button" hidden>Pubblica…</button>
     </div>
   </header>
   <main class="studio-workspace" id="studio-main" tabindex="-1">
+    <section class="studio-section" id="section-diario" data-studio-section="diario" aria-labelledby="library-title">
+    <div class="section-heading"><h1 id="library-title" tabindex="-1">Diario</h1><div class="section-actions"><button class="studio-button" id="retire-article" type="button" hidden>Ritira dal sito</button><button class="button primary publish-action" id="prepare" type="button" hidden>Pubblica…</button><button class="button primary" id="new-draft" type="button">Nuovo articolo <span aria-hidden="true">+</span></button></div></div>
+    <div class="section-filters studio-controls filters" aria-label="Filtra gli articoli">
+      <button type="button" class="studio-button" data-filter="all" aria-pressed="true">Tutti</button>
+      <button type="button" class="studio-button" data-filter="draft" aria-pressed="false">Bozze</button>
+      <button type="button" class="studio-button" data-filter="online" aria-pressed="false">Online</button>
+      <button type="button" class="studio-button" data-filter="retired" aria-pressed="false">Ritirati</button>
+      <span class="filter-count" id="draft-count" aria-live="polite"></span>
+    </div>
     <div class="studio-viewbar studio-controls" aria-label="Colonne dello Studio">
       <button class="studio-button" type="button" data-pane="library" aria-controls="library" aria-expanded="true">Elenco</button>
       <button class="studio-button" type="button" data-pane="editor" aria-controls="editor" aria-expanded="true">Editor</button>
       <button class="studio-button" type="button" data-pane="preview-panel" aria-controls="preview-panel" aria-expanded="true">Anteprima</button>
     </div>
     <div class="studio-columns">
-      <aside class="studio-library" id="library" aria-labelledby="library-title">
-        <h1 id="library-title">Diario</h1>
-        <button class="button primary" id="new-draft" type="button">Nuovo articolo <span aria-hidden="true">+</span></button>
-        <div class="studio-controls filters" aria-label="Filtra gli articoli">
-          <button type="button" class="studio-button" data-filter="draft" aria-pressed="false">Bozze</button>
-          <button type="button" class="studio-button" data-filter="online" aria-pressed="false">Online</button>
-          <button type="button" class="studio-button" data-filter="all" aria-pressed="true">Tutti</button>
-        </div>
+      <aside class="studio-library" id="library" aria-label="Elenco articoli">
+        <h2>Articoli</h2>
         <ul class="draft-list" id="draft-list"></ul>
       </aside>
 
@@ -99,25 +103,85 @@
         </section>
       </section>
     </div>
-  </main>
+    </section>
 
-  <dialog id="gallery-dialog" aria-labelledby="gallery-title">
-    <h2 id="gallery-title">Galleria</h2>
+  <section class="studio-section" id="section-galleria" data-studio-section="galleria" aria-labelledby="gallery-title" hidden>
+    <div class="section-heading"><h1 id="gallery-title" tabindex="-1">Galleria</h1><button class="button primary" id="gallery-save" type="button">Salva bozza</button></div>
     <p>I concept già presenti sul sito restano al loro posto. Usa «Screenshot di gioco» solo per immagini autentiche e approvate.</p>
+    <div class="section-filters gallery-filters" aria-label="Filtri della Galleria">
+      <div class="studio-controls filter-group" role="group" aria-label="Filtra per stato">
+        <button type="button" class="studio-button" data-gallery-filter="all" aria-pressed="true">Tutti</button>
+        <button type="button" class="studio-button" data-gallery-filter="draft" aria-pressed="false">Bozze</button>
+        <button type="button" class="studio-button" data-gallery-filter="online" aria-pressed="false">Online</button>
+      </div>
+      <div class="studio-controls filter-group" role="group" aria-label="Filtra per tipo">
+        <button type="button" class="studio-button" data-gallery-kind="all" aria-pressed="true">Tutti i tipi</button>
+        <button type="button" class="studio-button" data-gallery-kind="concept" aria-pressed="false">Concept</button>
+        <button type="button" class="studio-button" data-gallery-kind="game" aria-pressed="false">Screenshot di gioco</button>
+      </div>
+      <span class="filter-count" id="gallery-count" aria-live="polite"></span>
+    </div>
     <p id="gallery-status" role="status"></p>
-    <label>Aggiungi immagine <input id="gallery-upload" type="file" accept="image/jpeg,image/png,image/webp"></label>
+    <label class="gallery-upload"><span>Aggiungi immagine</span><input id="gallery-upload" type="file" accept="image/jpeg,image/png,image/webp"></label>
     <ol id="gallery-items"></ol>
-    <div class="studio-controls">
-      <button class="button primary" id="gallery-save" type="button">Salva bozza</button>
+    <div class="studio-controls gallery-actions">
       <button class="studio-button" id="gallery-prepare" type="button" hidden>Anteprima pubblicazione</button>
     </div>
     <section id="gallery-confirm" hidden>
-      <h3>Anteprima della Galleria</h3>
+      <h2>Anteprima della Galleria</h2>
       <div id="gallery-preview"></div>
       <label><input id="gallery-approved" type="checkbox"> Confermo la pubblicazione delle immagini mostrate</label>
       <button class="button primary" id="gallery-publish" type="button" disabled>Pubblica Galleria</button>
     </section>
-    <form method="dialog"><button class="studio-button">Chiudi</button></form>
+  </section>
+
+  <section class="studio-section" id="section-annunci" data-studio-section="annunci" aria-labelledby="announcements-title" hidden>
+    <div class="section-heading"><h1 id="announcements-title" tabindex="-1">Annunci Discord</h1><button class="button primary" id="announcement-new" type="button">Nuova bozza</button></div>
+    <p role="status" id="announcement-message"></p>
+    <div class="studio-controls filters section-filters" aria-label="Filtra gli annunci">
+      <button type="button" class="studio-button" data-announcement-filter="all" aria-pressed="true">Tutti</button>
+      <button type="button" class="studio-button" data-announcement-filter="draft" aria-pressed="false">Bozze</button>
+      <button type="button" class="studio-button" data-announcement-filter="progress" aria-pressed="false">In corso</button>
+      <button type="button" class="studio-button" data-announcement-filter="sent" aria-pressed="false">Inviati</button>
+      <button type="button" class="studio-button" data-announcement-filter="failed" aria-pressed="false">Falliti</button>
+      <button type="button" class="studio-button" data-announcement-filter="archived" aria-pressed="false">Archiviati</button>
+      <span class="filter-count" id="announcement-count" aria-live="polite"></span>
+    </div>
+    <div class="announcement-workspace">
+      <p class="announcement-empty" id="announcement-empty" hidden></p>
+      <ul class="owner-list" id="announcement-list"></ul>
+      <div class="announcement-detail" id="announcement-detail" hidden>
+    <p id="announcement-select" hidden>Seleziona un annuncio dall’elenco oppure crea una nuova bozza.</p>
+    <form id="announcement-form">
+      <label>Titolo <input name="title" maxlength="85"></label>
+      <label>Testo <textarea name="body" maxlength="700" rows="4"></textarea></label>
+      <label>Articolo pubblico <select name="article"></select></label>
+      <div class="studio-controls announcement-actions">
+        <button class="button primary" type="submit">Salva bozza</button>
+        <button class="studio-button" id="announcement-test" type="button">Manda prova a me</button>
+        <button class="studio-button" id="announcement-preview" type="button">Prepara anteprima invio</button>
+        <button class="studio-button" id="announcement-trash" type="button" hidden>Cestina bozza</button>
+        <button class="studio-button" id="announcement-archive" type="button" hidden>Archivia</button>
+      </div>
+    </form>
+      <section id="announcement-confirmation" hidden>
+      <h2>Anteprima DM</h2>
+      <pre class="dm-preview" id="announcement-dm"></pre>
+      <p id="announcement-send-count"></p>
+      <p>Gli stati “Accettato da Discord” indicano l’accettazione della richiesta, non la lettura del DM.</p>
+      <label class="studio-check"><input id="announcement-consent" type="checkbox"> Confermo l’invio agli iscritti indicati</label>
+      <button class="button primary" id="announcement-send" type="button" disabled>Conferma e invia</button>
+    </section>
+    <section id="announcement-proof" aria-live="polite"></section>
+      </div>
+    </div>
+  </section>
+  </main>
+
+  <dialog id="action-confirm" aria-labelledby="action-confirm-title">
+    <h2 id="action-confirm-title">Conferma azione</h2>
+    <p id="action-confirm-message"></p>
+    <div class="studio-controls"><button class="studio-button" id="action-cancel" type="button">Annulla</button><button class="button primary" id="action-accept" type="button">Conferma</button></div>
   </dialog>
   <dialog id="access-dialog" aria-labelledby="access-title">
     <h2 id="access-title">Accessi Studio</h2>
@@ -130,30 +194,6 @@
     </form>
     <ul class="owner-list" id="access-list"></ul>
     <p role="status" id="access-message"></p>
-    <form method="dialog"><button class="studio-button">Chiudi</button></form>
-  </dialog>
-  <dialog id="announcements-dialog" aria-labelledby="announcements-title">
-    <h2 id="announcements-title">Annunci Discord</h2>
-    <p role="status" id="announcement-message"></p>
-    <ul class="owner-list" id="announcement-list"></ul>
-    <form id="announcement-form">
-      <label>Titolo <input name="title" maxlength="85"></label>
-      <label>Testo <textarea name="body" maxlength="700" rows="4"></textarea></label>
-      <label>Articolo pubblico <select name="article"></select></label>
-      <div class="studio-controls">
-        <button class="button primary" type="submit">Salva bozza</button>
-        <button class="studio-button" id="announcement-new" type="button">Nuova bozza</button>
-        <button class="studio-button" id="announcement-test" type="button">Manda prova a me</button>
-        <button class="studio-button" id="announcement-preview" type="button">Anteprima e conferma</button>
-      </div>
-    </form>
-    <section id="announcement-confirmation" hidden>
-      <pre class="dm-preview" id="announcement-dm"></pre>
-      <p id="announcement-count"></p>
-      <p>Gli stati “Accettato da Discord” indicano l’accettazione della richiesta, non la lettura del DM.</p>
-      <label class="studio-check"><input id="announcement-consent" type="checkbox"> Confermo l’invio agli iscritti indicati</label>
-      <button class="button primary" id="announcement-send" type="button" disabled>Conferma e invia</button>
-    </section>
     <form method="dialog"><button class="studio-button">Chiudi</button></form>
   </dialog>
   <dialog id="publish-dialog" aria-labelledby="publish-title">

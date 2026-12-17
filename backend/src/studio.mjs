@@ -14,6 +14,18 @@ const invalidId = (id) => !refPattern.test(id);
 const read = (row) => ({ id: row.id, version: row.version, updated: row.updated, doc: JSON.parse(row.doc) });
 const snapshotFile = (config, id) => join(config.data, "snapshots", id + ".zip");
 export const webpFile = (config, id) => join(config.data, "media", id + ".webp");
+function collectMediaIds(value, output, key = "") {
+  if (!value || typeof value !== "object") return;
+  if (typeof value.id === "string" && (value.type === "image" || key === "cover" || ["concept", "game"].includes(value.kind))) {
+    output.add(value.id);
+  }
+  for (const [childKey, child] of Object.entries(value)) {
+    if (child && typeof child === "object") {
+      if (Array.isArray(child)) child.forEach((item) => collectMediaIds(item, output, childKey));
+      else collectMediaIds(child, output, childKey);
+    }
+  }
+}
 
 async function getDraft(db, id) {
   const draft = !invalidId(id) && await db.get("SELECT * FROM drafts WHERE id=?", id);
@@ -181,7 +193,8 @@ export async function mountStudio(app, config, db, auth) {
   api.get("/drafts", async (_req, res) => {
     const current = await db.get("SELECT catalog FROM releases WHERE status='online' ORDER BY created DESC,updated DESC,id DESC LIMIT 1");
     const live = new Set(JSON.parse(current?.catalog || "[]").map((item) => item.id));
-    const rows = await db.all(`SELECT d.*, r.status AS release_status, r.version AS release_version, r.note, r.id AS release_id
+    const rows = await db.all(`SELECT d.*, r.status AS release_status, r.version AS release_version, r.note, r.id AS release_id,
+      EXISTS(SELECT 1 FROM releases history WHERE history.article=d.id) AS has_release
       FROM drafts d LEFT JOIN releases r ON r.id=(
         SELECT id FROM releases WHERE article=d.id ORDER BY created DESC,updated DESC,id DESC LIMIT 1
       ) ORDER BY d.updated DESC`);
@@ -189,8 +202,8 @@ export async function mountStudio(app, config, db, auth) {
       const doc = JSON.parse(row.doc);
       const liveNow = live.has(row.id);
       const retired = !liveNow && row.release_status === "online" && row.release_version < 0;
-      return { id: row.id, title: doc.title, updated: row.updated,
-        status: status({ ...row, live: liveNow, retired }), note: row.note,
+      return { id: row.id, version: row.version, title: doc.title, updated: row.updated,
+        status: status({ ...row, live: liveNow, retired }), note: row.note, trashable: !liveNow && !row.has_release,
         live: liveNow, release: row.release_id };
     }));
   });
@@ -198,6 +211,28 @@ export async function mountStudio(app, config, db, auth) {
     const { id, role } = req.identity;
     const author = role === "owner" ? ownerByline : (await db.get("SELECT byline FROM editor_grants WHERE actor=?", id)).byline;
     res.status(201).json(await newDraft(db, { ...blankDraft(), author }, id));
+  });
+  api.post("/drafts/:id/trash", auth.owner, async (req, res) => {
+    const draft = await getDraft(db, req.params.id);
+    if (req.body?.confirm !== true || req.body.version !== draft.version) {
+      throw new HttpError(409, "La bozza è cambiata. Riaprila prima di cestinarla.");
+    }
+    if (await db.get("SELECT id FROM releases WHERE status='pending' LIMIT 1")) {
+      throw new HttpError(409, "È in corso una pubblicazione. Attendi che termini prima di cestinare.");
+    }
+    const latest = await db.get("SELECT catalog FROM releases WHERE status='online' ORDER BY created DESC,updated DESC,id DESC LIMIT 1");
+    if ((JSON.parse(latest?.catalog || "[]")).some((item) => item.id === draft.id)) {
+      throw new HttpError(409, "L’articolo è online. Usa «Ritira dal sito».");
+    }
+    if (await db.get("SELECT id FROM releases WHERE article=? LIMIT 1", draft.id)) {
+      throw new HttpError(409, "Questa bozza ha una pubblicazione in corso o un tentativo registrato; non è eliminabile dal cestino.");
+    }
+    const [, removed] = await db.batch([
+      run("DELETE FROM versions WHERE id=?", draft.id),
+      run("DELETE FROM drafts WHERE id=? AND version=?", draft.id, draft.version),
+    ]);
+    if (!removed.changes) throw new HttpError(409, "La bozza è cambiata. Ricarica l’elenco.");
+    res.sendStatus(204);
   });
   api.get("/drafts/:id", async (req, res) => res.json(read(await getDraft(db, req.params.id))));
   api.put("/drafts/:id", async (req, res) => {
@@ -321,15 +356,22 @@ export async function mountStudio(app, config, db, auth) {
 
   async function galleryState() {
     const draft = await db.get("SELECT * FROM gallery_draft WHERE id=1");
-    const previous = await db.get("SELECT id,catalog FROM releases WHERE status='online' ORDER BY created DESC,updated DESC,id DESC LIMIT 1");
+    const previous = await db.get("SELECT id,catalog,gallery FROM releases WHERE status='online' ORDER BY created DESC,updated DESC,id DESC LIMIT 1");
     return { draft, previous };
   }
   const galleryToken = (identity, draft, previous) => sign(config.secret,
     JSON.stringify(["gallery", identity.csrf, draft.version, draft.doc, previous?.id || ""]));
   api.get("/gallery", async (_req, res) => {
-    const { draft } = await galleryState();
+    const { draft, previous } = await galleryState();
     const release = await db.get("SELECT status,version,note FROM releases WHERE kind='gallery' ORDER BY created DESC LIMIT 1");
-    res.json({ version: draft.version, items: JSON.parse(draft.doc), release });
+    const items = JSON.parse(draft.doc);
+    const liveItems = JSON.parse(previous?.gallery || "[]");
+    const used = new Set();
+    for (const row of await db.all("SELECT doc FROM drafts UNION ALL SELECT doc FROM versions")) collectMediaIds(JSON.parse(row.doc), used);
+    for (const row of await db.all("SELECT catalog,gallery FROM releases")) {
+      collectMediaIds(JSON.parse(row.catalog || "[]"), used); collectMediaIds(JSON.parse(row.gallery || "[]"), used);
+    }
+    res.json({ version: draft.version, items, liveItems, used: [...used], release });
   });
   api.put("/gallery", async (req, res) => {
     const { version, items } = req.body ?? {};
@@ -338,6 +380,25 @@ export async function mountStudio(app, config, db, auth) {
     const saved = await db.run("UPDATE gallery_draft SET doc=?,version=version+1 WHERE id=1 AND version=?", JSON.stringify(gallery), version ?? null);
     if (!saved.changes) throw new HttpError(409, "La bozza Galleria è cambiata. Riaprila prima di salvare.");
     res.json({ items: gallery, version: version + 1 });
+  });
+  api.post("/gallery/:id/trash", auth.owner, async (req, res) => {
+    const { id } = req.params;
+    if (invalidId(id) || req.body?.confirm !== true) throw new HttpError(400, "Elemento Galleria non valido.");
+    const { draft, previous } = await galleryState();
+    if (req.body.version !== draft.version) throw new HttpError(409, "La bozza Galleria è cambiata. Riaprila prima di rimuovere l’elemento.");
+    const items = JSON.parse(draft.doc);
+    if (!items.some((item) => item.id === id)) throw new HttpError(404, "L’elemento non è più nella bozza Galleria.");
+    if (JSON.parse(previous?.gallery || "[]").some((item) => item.id === id)) throw new HttpError(409, "L’immagine è online. Rimuovila dalla bozza e pubblica una nuova Galleria.");
+    const used = new Set();
+    for (const row of await db.all("SELECT doc FROM drafts UNION ALL SELECT doc FROM versions")) collectMediaIds(JSON.parse(row.doc), used);
+    for (const row of await db.all("SELECT catalog,gallery FROM releases")) {
+      collectMediaIds(JSON.parse(row.catalog || "[]"), used); collectMediaIds(JSON.parse(row.gallery || "[]"), used);
+    }
+    if (used.has(id)) throw new HttpError(409, "L’immagine è usata da un articolo, una revisione o uno snapshot e non può essere cestinata.");
+    const saved = await db.run("UPDATE gallery_draft SET doc=?,version=version+1 WHERE id=1 AND version=?",
+      JSON.stringify(items.filter((item) => item.id !== id)), draft.version);
+    if (!saved.changes) throw new HttpError(409, "La bozza Galleria è cambiata. Ricaricala.");
+    res.sendStatus(204);
   });
   api.post("/gallery/prepare", auth.owner, async (req, res) => {
     checkPublishing(config);

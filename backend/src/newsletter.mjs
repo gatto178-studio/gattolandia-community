@@ -162,6 +162,7 @@ export function mountNewsletter(app, config, db, auth, express) {
   const preparation = (row, recipients) => sign(config.secret, JSON.stringify([row, recipients]));
   const guards = [auth.session, auth.owner];
   const mutations = [...guards, auth.csrf, enabled];
+  const recordMutations = [...guards, auth.csrf];
 
   app.get(route, ...guards, async (req, res) => {
     const rows = await db.all(`SELECT a.*,(SELECT COUNT(*) FROM notice_jobs j WHERE j.announcement=a.id AND j.kind='announcement') AS total
@@ -179,12 +180,44 @@ export function mountNewsletter(app, config, db, auth, express) {
       id, draft.title, draft.body, draft.article, Date.now());
     res.status(201).json({ id });
   });
+  app.post(route + "/:id/trash", ...recordMutations, async (req, res) => {
+    const row = await get(req.params.id);
+    if (req.body?.confirm !== true || req.body.version !== row.updated || row.status !== "draft") {
+      throw new HttpError(409, "La bozza è cambiata o non è più eliminabile.");
+    }
+    const deliveries = await db.get("SELECT id FROM notice_jobs WHERE announcement=? AND kind='announcement' LIMIT 1", row.id);
+    if (deliveries) throw new HttpError(409, "L’annuncio ha già una consegna associata e non può essere cestinato.");
+    const [detached, removed] = await db.batch([
+      run("UPDATE notice_jobs SET announcement=NULL WHERE announcement=? AND kind='preview'", row.id),
+      run("DELETE FROM announcements WHERE id=? AND status='draft' AND updated=? AND NOT EXISTS (SELECT 1 FROM notice_jobs WHERE announcement=? AND kind='announcement')",
+        row.id, row.updated, row.id),
+    ]);
+    void detached;
+    if (!removed.changes) throw new HttpError(409, "Lo stato dell’annuncio è cambiato. Ricarica l’elenco.");
+    res.sendStatus(204);
+  });
+  app.post(route + "/:id/archive", ...recordMutations, async (req, res) => {
+    const row = await get(req.params.id);
+    if (req.body?.confirm !== true || req.body.version !== row.updated || row.status !== "queued") {
+      throw new HttpError(409, "L’annuncio è cambiato. Ricarica l’elenco prima di archiviarlo.");
+    }
+    const activeJob = await db.get("SELECT id FROM notice_jobs WHERE announcement=? AND kind='announcement' AND state IN ('queued','sending','uncertain') LIMIT 1", row.id);
+    if (activeJob) throw new HttpError(409, "La consegna è ancora in corso. Attendi che termini.");
+    const updated = await db.run("UPDATE announcements SET status='archived',updated=? WHERE id=? AND status='queued' AND updated=? " +
+      "AND NOT EXISTS (SELECT 1 FROM notice_jobs WHERE announcement=? AND kind='announcement' AND state IN ('queued','sending','uncertain'))",
+      Date.now(), row.id, row.updated, row.id);
+    if (!updated.changes) throw new HttpError(409, "Lo stato è cambiato. Ricarica l’elenco.");
+    res.sendStatus(204);
+  });
   app.put(route + "/:id", ...mutations, async (req, res) => {
-    const { id } = await get(req.params.id);
+    const { id, updated: currentVersion } = await get(req.params.id);
+    if (!Number.isSafeInteger(req.body?.version) || req.body.version !== currentVersion) {
+      throw new HttpError(409, "Un altro editor ha modificato l’annuncio. Ricarica la bozza.");
+    }
     const draft = announcement(req.body);
     if (draft.article && !(await liveArticles(db)).some(({ slug }) => slug === draft.article)) throw new HttpError(400, "Articolo non online.");
-    const update = await db.run("UPDATE announcements SET title=?,body=?,article=?,updated=? WHERE id=? AND status='draft'",
-      draft.title, draft.body, draft.article, Date.now(), id);
+    const update = await db.run("UPDATE announcements SET title=?,body=?,article=?,updated=? WHERE id=? AND status='draft' AND updated=?",
+      draft.title, draft.body, draft.article, Date.now(), id, req.body.version);
     if (!update.changes) throw new HttpError(409, "Annuncio già inviato in coda.");
     res.sendStatus(204);
   });
