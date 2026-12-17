@@ -92,7 +92,7 @@
         <iframe id="preview-frame" title="Anteprima articolo" sandbox="allow-same-origin" hidden></iframe>
         <section class="slot-panel" aria-labelledby="slots-title">
           <h3 id="slots-title">Dove compare</h3>
-          <p>Diario · ogni articolo ha una pagina.</p>
+          <p>Ogni articolo pubblicato ha sempre una pagina propria nel Diario. Le caselle aggiungono soltanto anteprime su Home e Il mondo.</p>
           <div id="slots"></div>
         </section>
       </section>
@@ -121,17 +121,18 @@
       <label>Testo <textarea name="body" maxlength="700" rows="4"></textarea></label>
       <label>Articolo pubblico <select name="article"></select></label>
       <div class="studio-controls">
-        <button class="button primary" type="submit">Salva annuncio</button>
+        <button class="button primary" type="submit">Salva bozza</button>
         <button class="studio-button" id="announcement-new" type="button">Nuova bozza</button>
         <button class="studio-button" id="announcement-test" type="button">Manda prova a me</button>
-        <button class="studio-button" id="announcement-preview" type="button">Anteprima invio</button>
+        <button class="studio-button" id="announcement-preview" type="button">Anteprima e conferma</button>
       </div>
     </form>
     <section id="announcement-confirmation" hidden>
       <pre class="dm-preview" id="announcement-dm"></pre>
       <p id="announcement-count"></p>
+      <p>Gli stati “Accettato da Discord” indicano l’accettazione della richiesta, non la lettura del DM.</p>
       <label class="studio-check"><input id="announcement-consent" type="checkbox"> Confermo l’invio agli iscritti indicati</label>
-      <button class="button primary" id="announcement-send" type="button" disabled>Metti in coda</button>
+      <button class="button primary" id="announcement-send" type="button" disabled>Conferma e invia</button>
     </section>
     <form method="dialog"><button class="studio-button">Chiudi</button></form>
   </dialog>

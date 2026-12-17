@@ -1,3 +1,15 @@
+export function announcementOutcome(row, statuses) {
+  const outcomes = statuses.filter((entry) => entry.announcement === row.id && entry.kind === "announcement");
+  const count = (state) => outcomes.find((entry) => entry.state === state)?.total || 0;
+  return {
+    recipients: row.total,
+    queued: count("queued"),
+    accepted: count("accepted"),
+    notDelivered: ["blocked", "error", "cancelled"].reduce((sum, state) => sum + count(state), 0),
+    inVerification: count("uncertain") + count("sending"),
+  };
+}
+
 export function mountOwnerPanels({ studio, safe, onAccess }) {
   const get = (selector) => document.querySelector(selector);
   const grant = get("#grant-form");
@@ -52,6 +64,37 @@ export function mountOwnerPanels({ studio, safe, onAccess }) {
     queued: "In coda", accepted: "Accettato da Discord", blocked: "Bloccato", error: "Errore",
     uncertain: "In verifica", sending: "In invio", cancelled: "Disiscritto o annullato",
   };
+  const noticeTime = new Intl.DateTimeFormat("it-IT", { dateStyle: "short", timeStyle: "short" });
+  function appendSendSummary(li, row, outcomes) {
+    const detail = document.createElement("small");
+    const outcome = announcementOutcome(row, outcomes);
+    detail.textContent = `Invio agli iscritti · ${outcome.recipients} destinatari · ${outcome.queued} in coda · ${outcome.accepted} accettati · ${outcome.notDelivered} non consegnati · ${outcome.inVerification} in verifica`;
+    li.append(detail);
+    if (outcome.accepted) {
+      const meaning = document.createElement("small");
+      meaning.textContent = "Accettato da Discord significa che Discord ha accettato la richiesta; non conferma che il DM sia stato letto.";
+      li.append(meaning);
+    }
+  }
+  function appendProofHistory(li, proofs) {
+    if (!proofs.length) return;
+    const latest = document.createElement("small");
+    latest.textContent = `Ultima prova personale · ${labels[proofs[0].state] || proofs[0].state} · ${noticeTime.format(proofs[0].created)}`;
+    li.append(latest);
+    if (proofs.length > 1) {
+      const history = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = `Storico prove (${proofs.length})`;
+      const list = document.createElement("ul");
+      for (const proof of proofs) {
+        const entry = document.createElement("li");
+        entry.textContent = `${noticeTime.format(proof.created)} · ${labels[proof.state] || proof.state}`;
+        list.append(entry);
+      }
+      history.append(summary, list);
+      li.append(history);
+    }
+  }
   function clearApproval() {
     approval = undefined;
     confirm.hidden = true;
@@ -82,13 +125,9 @@ export function mountOwnerPanels({ studio, safe, onAccess }) {
       const button = statusButton(`${row.title || "Senza titolo"} · ${row.status === "draft" ? "Bozza" : "Invio confermato"}`, () => selectDraft(row));
       button.dataset.notice = row.id;
       li.append(button);
-      const outcomes = result.status.filter((entry) => entry.announcement === row.id);
-      if (outcomes.length) {
-        const detail = document.createElement("small");
-        detail.textContent = outcomes.map(({ kind, state, total }) =>
-          `${kind === "preview" ? "Prova: " : ""}${labels[state] || state} ${total}`).join(" · ");
-        li.append(detail);
-      }
+      const outcomes = result.status.filter((entry) => entry.announcement === row.id && entry.kind === "announcement");
+      appendSendSummary(li, row, outcomes);
+      appendProofHistory(li, result.proofs.filter((proof) => proof.announcement === row.id));
       return li;
     }));
     if (focused) [...target.querySelectorAll("button")].find((item) => item.dataset.notice === focused)?.focus();
@@ -123,6 +162,7 @@ export function mountOwnerPanels({ studio, safe, onAccess }) {
     approval = await studio(`/announcements/${id}/prepare`);
     get("#announcement-dm").textContent = approval.preview;
     get("#announcement-count").textContent = `Destinatari confermati: ${approval.count}`;
+    send.textContent = `Conferma e invia a ${approval.count} iscritti`;
     consent.checked = false;
     confirm.hidden = false;
     send.disabled = true;

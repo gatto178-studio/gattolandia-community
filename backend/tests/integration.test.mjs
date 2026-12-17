@@ -2,18 +2,18 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
 import { unzipSync, zipSync } from "fflate";
 import sharp from "sharp";
-import { localConfig, localActors, publicOrigin } from "../src/config.mjs";
+import { configuration, localConfig, localActors, publicOrigin } from "../src/config.mjs";
 import { createService } from "../src/server.mjs";
 import { publicFiles } from "../src/content.mjs";
 import { RemoteError, issueFor, messageFor, networkAdapter, publicBugIssue } from "../src/integrations.mjs";
 import { contentFor } from "../src/newsletter.mjs";
 import { responseData } from "../admin/response.mjs";
 import { createGatewayPresence } from "../src/gateway.mjs";
-import { recordSnapshotReport } from "../src/studio.mjs";
+import { announcementOutcome } from "../admin/owner.js";
 
 const work = resolve(process.env.GATTO_TEST_WORK || "data/community-verifications");
 await mkdir(work, { recursive: true });
@@ -60,6 +60,35 @@ async function login(service, role) {
   return { cookie, ...session.value };
 }
 
+test("config storage Pages incompleta lascia avviare API e blocca solo la pubblicazione", async () => {
+  const data = await mkdtemp(join(work, "pages-config-"));
+  const configPath = join(data, "config.yml");
+  await writeFile(configPath, `discord:\n  owner: "855094337985314817"\n  editors: []\ngithub:\n  pagesRepo: "gatto178-studio/gattolandia-community"\n  pagesRef: main\nintegrations:\n  oauth: true\n  pages: true\n  forms: false\n  applications: false\n  suggestions: false\n  bugReports: false\n  newsletter: false\n  gatewayPresence: false\n`);
+  const keys = ["GATTO_CONFIG", "GATTO_DATA", "GATTO_SECRET", "DISCORD_CLIENT_ID", "DISCORD_CLIENT_SECRET", "GITHUB_PAGES_TOKEN"];
+  const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  process.env.GATTO_CONFIG = configPath;
+  process.env.GATTO_DATA = data;
+  process.env.GATTO_SECRET = "a".repeat(64);
+  process.env.DISCORD_CLIENT_ID = "123456789012345678";
+  process.env.DISCORD_CLIENT_SECRET = "fixture-oauth-secret";
+  process.env.GITHUB_PAGES_TOKEN = "fixture-actions-token";
+  let service;
+  try {
+    const config = await configuration(false);
+    assert.equal(config.publish, true);
+    assert.equal(config.pagesReady, false);
+    assert.match(config.publicationError, /storage privato Pages/);
+    service = await start(config);
+    assert.equal((await api(service)("/healthz")).status, 200);
+    assert.equal((await api(service)("/api/studio/session")).status, 401);
+  } finally {
+    if (service) await service.stop();
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  }
+});
+
 test("NAS locale e snapshot statici", async (t) => {
   const path = await mkdtemp(join(work, "nas-"));
   const config = localConfig({ data: path, tick: 70 });
@@ -69,7 +98,9 @@ test("NAS locale e snapshot statici", async (t) => {
   let issueRetry = true;
   let suggestionDiscordRetry = true;
   const hooks = {
-    release: () => failRelease ? "error" : "online",
+    release: () => failRelease ? { status: "error", diagnostics: [
+      { stage: "package", phase: "download-snapshot", http: 403 },
+    ], runUrl: "https://github.com/gatto178-studio/gattolandia-community/actions/runs/49959467596" } : "online",
     beforeDelivery(job) {
       if (job.target === "dm") throw new RemoteError("failed", "DM di prova non consegnabile.");
       if (job.target === "issue" && issueRetry) {
@@ -222,6 +253,8 @@ test("NAS locale e snapshot statici", async (t) => {
     const response = await owner(pathname + "/publish", { method: "POST", data: { ...prepared.value, confirm: true } });
     assert.equal(response.status, 202);
     await eventually(async () => (await service.db.get("SELECT status FROM releases WHERE id=?", response.value.id)).status === "error", "errore runner simulato");
+    const failed = await service.db.get("SELECT note FROM releases WHERE id=?", response.value.id);
+    assert.match(failed.note, /^RUN_FAILURE\|package:download-snapshot HTTP 403\|https:\/\/github\.com\/gatto178-studio\/gattolandia-community\/actions\/runs\/49959467596$/);
     assert.deepEqual((await api(service)("/local/export.zip")).value, firstArchive);
     const list = await owner("/api/studio/drafts");
     assert.equal(list.value.find((row) => row.id === draft.id).status, "Errore");
@@ -467,6 +500,106 @@ test("adapter bug: solo Issues della repo pubblica fissa e POST singolo", async 
   assert.equal(failedCalls, 1);
 });
 
+test("lo stato Pages espone fase e 403 filtrato quando il download fallisce senza callback NAS", async () => {
+  const revision = randomUUID();
+  const digest = "a".repeat(64);
+  const runId = 49959467596;
+  const runUrl = `https://github.com/gatto178-studio/gattolandia-community/actions/runs/${runId}`;
+  const diagnostics = [
+    "Diagnostic | phase=download-snapshot | http=403 | type=application/json",
+  ];
+  const adapter = networkAdapter({ github: { issuesRepo: "gatto178-studio/gattolandia", pagesRepo: "gatto178-studio/gattolandia-community", pagesRef: "main" },
+    env: { GITHUB_PAGES_TOKEN: "fixture-pages-token" } }, {
+    fetchImpl: async (url) => {
+      if (url.includes("/actions/workflows/pages-snapshot.yml/runs?")) {
+        return new Response(JSON.stringify({ workflow_runs: [{ display_title: `Pages · ${revision} · ${digest}`, id: runId,
+          run_attempt: 1, status: "completed", event: "workflow_dispatch", head_branch: "main", html_url: runUrl }] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ jobs: [
+        { name: "package", conclusion: "failure", steps: [{ name: diagnostics[0] }] },
+        { name: "deploy", conclusion: "skipped", steps: [] },
+      ] }), { status: 200 });
+    },
+  });
+  const result = await adapter.releaseStatus({ id: revision, digest });
+  assert.equal(result.status, "error");
+  assert.equal(result.runUrl, runUrl);
+  assert.deepEqual(result.diagnostics.map(({ stage, phase, http }) => ({ stage, phase, http })), [
+    { stage: "package", phase: "download-snapshot", http: 403 },
+  ]);
+});
+
+test("un run Pages legacy già concluso non viene dichiarato Online né riattiva il download NAS", async () => {
+  const revision = randomUUID();
+  const calls = [];
+  const adapter = networkAdapter({ github: { issuesRepo: "gatto178-studio/gattolandia", pagesRepo: "gatto178-studio/gattolandia-community", pagesRef: "main" },
+    env: { GITHUB_PAGES_TOKEN: "fixture-pages-token" } }, { fetchImpl: async (url) => {
+    calls.push(String(url));
+    return new Response(JSON.stringify({ workflow_runs: [{ display_title: `Pages · ${revision}`, id: 703,
+      run_attempt: 1, status: "completed", event: "workflow_dispatch", head_branch: "main",
+      html_url: "https://github.com/gatto178-studio/gattolandia-community/actions/runs/703" }] }), { status: 200 });
+  } });
+  const result = await adapter.releaseStatus({ id: revision, digest: "c".repeat(64) });
+  assert.equal(result.status, "error");
+  assert.equal(result.diagnostics[0].phase, "legacy-run-not-verifiable");
+  assert.equal(calls.some((url) => url.includes("api-gattolandia") || url.includes("/internal/snapshots/")), false);
+});
+
+test("Pages carica ZIP privato e associa due rilasci ai rispettivi run e digest", async () => {
+  const revisions = [randomUUID(), randomUUID()];
+  const runIds = [701, 702];
+  const requests = [];
+  const archives = [Buffer.from("zip-fittizio-pagine-1"), Buffer.from("zip-fittizio-pagine-2")];
+  const digests = archives.map((archive) => createHash("sha256").update(archive).digest("hex"));
+  const config = { github: { issuesRepo: "gatto178-studio/gattolandia", pagesRepo: "gatto178-studio/gattolandia-community", pagesRef: "main" },
+    pagesStorage: { endpoint: "https://bucket-account.r2.cloudflarestorage.com", bucket: "gattolandia-private", region: "auto", prefix: "pages-snapshots" },
+    env: { GITHUB_PAGES_TOKEN: "github-fixture", PAGES_S3_WRITE_ACCESS_KEY_ID: "write-id-fixture", PAGES_S3_WRITE_SECRET_ACCESS_KEY: "write-secret-fixture" } };
+  const fetchImpl = async (url, options) => {
+    requests.push({ url: String(url), options });
+    if (options.method === "PUT") return new Response(null, { status: 200 });
+    if (String(url).includes("/actions/workflows/pages-snapshot.yml/dispatches")) return new Response(null, { status: 204 });
+    const storedRun = revisions.findIndex((_id, index) => String(url).endsWith(`/actions/runs/${runIds[index]}`));
+    if (storedRun >= 0) return new Response(JSON.stringify({ display_title: `Pages · ${revisions[storedRun]} · ${digests[storedRun]}`,
+      id: runIds[storedRun], run_attempt: 1, status: "completed", event: "workflow_dispatch", head_branch: "main",
+      html_url: `https://github.com/gatto178-studio/gattolandia-community/actions/runs/${runIds[storedRun]}` }), { status: 200 });
+    if (String(url).includes("/actions/workflows/pages-snapshot.yml/runs?")) return new Response(JSON.stringify({ workflow_runs: revisions.map((id, index) => ({
+      display_title: `Pages · ${id} · ${digests[index]}`, id: runIds[index], run_attempt: 1, status: "completed", event: "workflow_dispatch",
+      head_branch: "main", html_url: `https://github.com/gatto178-studio/gattolandia-community/actions/runs/${runIds[index]}`,
+    })) }), { status: 200 });
+    if (String(url).includes("/attempts/1/jobs")) return new Response(JSON.stringify({ jobs: [
+      { name: "package", conclusion: "success", steps: [{ name: "Download and verify private snapshot", conclusion: "success" }] },
+      { name: "deploy", conclusion: "success", steps: [] },
+    ] }), { status: 200 });
+    throw new Error("Richiesta GitHub imprevista nel mock Pages");
+  };
+  const adapter = networkAdapter(config, { fetchImpl });
+  for (let index = 0; index < revisions.length; index++) {
+    const snapshot = { id: revisions[index], digest: digests[index] };
+    await adapter.uploadSnapshot(snapshot, archives[index]);
+    await adapter.dispatch(snapshot);
+  }
+  const first = await adapter.releaseStatus({ id: revisions[0], digest: digests[0] });
+  const second = await adapter.releaseStatus({ id: revisions[1], digest: digests[1] });
+  assert.equal(first.status, "online");
+  assert.equal(first.runId, runIds[0]);
+  assert.equal(first.digest, digests[0]);
+  assert.equal(second.runId, runIds[1]);
+  assert.equal(second.digest, digests[1]);
+  const beforeRestart = requests.length;
+  const restartedAdapter = networkAdapter(config, { fetchImpl });
+  const resumed = await restartedAdapter.releaseStatus({ id: revisions[0], digest: digests[0], workflow_run_id: runIds[0], workflow_run_attempt: 1 });
+  assert.equal(resumed.status, "online");
+  assert.equal(resumed.runId, runIds[0]);
+  assert.equal(requests.slice(beforeRestart).some(({ url }) => url.includes("/runs?")), false);
+  const upload = requests.find(({ options }) => options.method === "PUT");
+  assert.match(upload.url, /r2\.cloudflarestorage\.com\/gattolandia-private\/pages-snapshots\//);
+  assert.equal(upload.options.body.toString(), archives[0].toString());
+  assert.equal(upload.options.headers["if-none-match"], "*");
+  assert.equal(JSON.parse(requests.find(({ url }) => url.includes("/dispatches")).options.body).inputs.revision, revisions[0]);
+  assert.deepEqual(Object.keys(JSON.parse(requests.find(({ url }) => url.includes("/dispatches")).options.body).inputs).sort(), ["digest", "revision"]);
+  assert.equal(requests.some(({ url }) => url.includes("api-gattolandia") || url.includes("/internal/snapshots/")), false);
+});
+
 test("accessi Studio e annunci con consenso verificato", async (t) => {
   const temp = await mkdtemp(join(work, "newsletter-"));
   const config = localConfig({ data: temp, tick: 40 });
@@ -562,6 +695,9 @@ test("accessi Studio e annunci con consenso verificato", async (t) => {
     const path = "/api/studio/announcements/" + announce.value.id;
     assert.equal((await owner(path + "/preview", { method: "POST" })).status, 202);
     await eventually(() => service.db.get("SELECT id FROM notice_jobs WHERE kind='preview' AND state='accepted'"), "prova owner");
+    const oldProofTime = Date.now() + 1;
+    await service.db.run(`INSERT INTO notice_jobs(id,kind,actor,generation,announcement,state,created,next)
+      VALUES(?,'preview',?,'',?,'blocked',?,?)`, randomUUID(), localActors.owner, announce.value.id, oldProofTime, oldProofTime);
     await service.queue.close();
     const prepared = (await owner(path + "/prepare")).value;
     assert.equal(prepared.count, 2);
@@ -575,6 +711,12 @@ test("accessi Studio e annunci con consenso verificato", async (t) => {
       const rows = await service.db.all("SELECT state FROM notice_jobs WHERE announcement=? AND kind='announcement' ORDER BY actor", announce.value.id);
       return rows.length === 2 && rows[0].state === "cancelled" && rows[1].state === "accepted";
     }, "annuncio senza duplicati");
+    const noticeList = (await owner("/api/studio/announcements")).value;
+    const noticeRow = noticeList.rows.find((row) => row.id === announce.value.id);
+    const displayedOutcome = announcementOutcome(noticeRow, noticeList.status);
+    assert.equal(displayedOutcome.accepted, 1);
+    assert.equal(displayedOutcome.notDelivered, 1);
+    assert.equal(noticeList.proofs.find((proof) => proof.announcement === announce.value.id).state, "blocked");
     assert.equal(attempted, 3); // Una prova, un errore temporaneo, un'accettazione ambigua riconciliata.
     assert.equal((await service.db.all("SELECT id FROM notice_jobs WHERE kind='announcement' AND remote<>''")).length, 1);
     await service.stop();
@@ -607,29 +749,55 @@ test("messaggi Discord sono embed sicuri e linkati", () => {
   assert.equal(notice.allowed_mentions.parse.length, 0);
 });
 
-test("l’adapter HTTP Discord invia embed per canale, DM candidatura e issue suggerimento", async () => {
+test("nonce Discord è distinto per canale e DM, stabile dopo riavvio e non duplica i messaggi", async () => {
+  const channelId = "111111111111111111";
+  const dmChannelId = "222222222222222222";
   const calls = [];
-  const adapter = networkAdapter({ ids: { guild: "123456789012345678" }, env: { DISCORD_BOT_TOKEN: "fixture-token" } }, {
-    fetchImpl: async (url, options) => {
-      calls.push({ url, options, body: JSON.parse(options.body) });
-      return new Response(JSON.stringify({ id: "messaggio-finto" }), { status: 200, headers: { "Content-Type": "application/json" } });
-    },
-  });
-  const common = { submission: "a6374609-d2d3-477f-a5ff-dcddade3482c", payload: { discord: "utente", github: "profilo", interest: "Test",
-    agent: "Codex", motivation: "Motivazione" } };
-  assert.equal(await adapter.deliver({ ...common, kind: "application", target: "discord", dest: "canale-finto" }), "messaggio-finto");
-  assert.equal(await adapter.deliver({ ...common, kind: "application", target: "dm", dest: "dm-finto" }), "messaggio-finto");
-  assert.equal(await adapter.deliver({ submission: "suggerimento-finto", kind: "suggestion", target: "discord", dest: "canale-finto",
-    issueNumber: 123, issueUrl: "https://github.com/gatto178-studio/gattolandia/issues/123",
-    payload: { title: "Titolo", text: "Test", nickname: "" } }), "messaggio-finto");
-  assert.equal(calls.length, 3);
-  for (const { body } of calls) {
-    assert.equal(body.embeds.length, 1);
-    assert.deepEqual(body.allowed_mentions.parse, []);
+  const created = new Map();
+  let messageNumber = 0;
+  const fetchImpl = async (url, options) => {
+    const body = options.body ? JSON.parse(options.body) : undefined;
+    calls.push({ url, options, body });
+    if (url.endsWith("/users/@me/channels")) return new Response(JSON.stringify({ id: dmChannelId }), { status: 200 });
+    if (url.endsWith("/channels/" + channelId)) return new Response(JSON.stringify({ id: channelId, guild_id: "123456789012345678", type: 0 }), { status: 200 });
+    if (url.endsWith("/channels/" + channelId + "/messages") || url.endsWith("/channels/" + dmChannelId + "/messages")) {
+      assert.equal(body.enforce_nonce, true);
+      const key = `${body.author || "gattolandia-bot"}:${url}:${body.nonce}`;
+      if (!created.has(key)) created.set(key, { id: `messaggio-${++messageNumber}`, channel: url, body });
+      return new Response(JSON.stringify(created.get(key)), { status: 200 });
+    }
+    throw new Error("Route mock Discord inattesa");
+  };
+  const config = { ids: { guild: "123456789012345678", applications: channelId }, env: { DISCORD_BOT_TOKEN: "fixture-token" } };
+  const application = { submission: "a6374609-d2d3-477f-a5ff-dcddade3482c", kind: "application", payload: {
+    discord: "utente", github: "profilo", interest: "Test", agent: "Codex", motivation: "Motivazione privata",
+  } };
+  const channelJob = { ...application, target: "discord" };
+  const dmJob = { ...application, target: "dm" };
+  for (const adapter of [networkAdapter(config, { fetchImpl }), networkAdapter(config, { fetchImpl })]) {
+    channelJob.dest = await adapter.destination(channelJob);
+    dmJob.dest = await adapter.destination(dmJob);
+    assert.equal(await adapter.deliver(channelJob), "messaggio-1");
+    assert.equal(await adapter.deliver(dmJob), "messaggio-2");
   }
-  assert.match(JSON.stringify(calls[1].body), /a6374609-d2d3-477f-a5ff-dcddade3482c/);
-  assert.doesNotMatch(JSON.stringify(calls[1].body), /Motivazione/);
-  assert.equal(calls[2].body.components[0].components[0].url, "https://github.com/gatto178-studio/gattolandia/issues/123");
+  assert.equal(created.size, 2);
+  const messageCalls = calls.filter(({ url }) => url.includes("/messages"));
+  assert.equal(messageCalls.length, 4);
+  const channelPayload = messageCalls.find(({ url }) => url.endsWith("/channels/" + channelId + "/messages")).body;
+  const dmPayload = messageCalls.find(({ url }) => url.endsWith("/channels/" + dmChannelId + "/messages")).body;
+  assert.notEqual(channelPayload.nonce, dmPayload.nonce);
+  assert.ok(channelPayload.nonce.length <= 25 && dmPayload.nonce.length <= 25);
+  assert.equal(messageCalls[0].body.nonce, messageCalls[2].body.nonce);
+  assert.equal(messageCalls[1].body.nonce, messageCalls[3].body.nonce);
+  assert.equal(created.get(`gattolandia-bot:${messageCalls[0].url}:${channelPayload.nonce}`).body.embeds.length, 1);
+  assert.equal(created.get(`gattolandia-bot:${messageCalls[1].url}:${dmPayload.nonce}`).body.embeds.length, 1);
+  assert.doesNotMatch(JSON.stringify(dmPayload), /Motivazione privata/);
+
+  const failedOpen = networkAdapter(config, { fetchImpl: async () => new Response(JSON.stringify({}), { status: 200 }) });
+  await assert.rejects(failedOpen.openDM("333333333333333333"), (error) => error.operation === "open-dm" && error.httpStatus === 200);
+  const unknownMessage = networkAdapter(config, { fetchImpl: async () => new Response(JSON.stringify({ code: 10008 }), { status: 404 }) });
+  await assert.rejects(unknownMessage.deliver({ ...channelJob, dest: channelId }),
+    (error) => error.operation === "send-message" && error.httpStatus === 404 && error.discordCode === 10008);
 });
 
 test("Studio tratta 202 Accepted, 204 e risposte non JSON senza errore di parsing", async () => {
@@ -639,6 +807,17 @@ test("Studio tratta 202 Accepted, 204 e risposte non JSON senza errore di parsin
     { error: "Il servizio ha restituito una risposta non valida." });
   assert.deepEqual(await responseData(new Response("Rejected", { status: 403 })),
     { error: "Il servizio non ha completato la richiesta." });
+});
+
+test("l’esito annuncio non include una vecchia prova personale bloccata", () => {
+  const statuses = [
+    { announcement: "annuncio-finto", kind: "preview", state: "blocked", total: 1 },
+    { announcement: "annuncio-finto", kind: "announcement", state: "accepted", total: 2 },
+  ];
+  const proof = statuses.filter((entry) => entry.kind === "preview");
+  const result = announcementOutcome({ id: "annuncio-finto", total: 2 }, statuses);
+  assert.deepEqual(result, { recipients: 2, queued: 0, accepted: 2, notDelivered: 0, inVerification: 0 });
+  assert.equal(proof[0].state, "blocked");
 });
 
 test("Gateway opzionale usa intent minimi, presenza dopo READY e chiusura ordinata", async () => {
@@ -674,23 +853,4 @@ test("Gateway opzionale usa intent minimi, presenza dopo READY e chiusura ordina
   assert.equal(socket.sent.at(-1).d.status, "online");
   await service.close();
   assert.equal(socket.readyState, FakeWebSocket.CLOSED);
-});
-
-test("il runner può segnalare un errore senza digest, ma non può marcare Online senza digest corretto", async () => {
-  const digest = "a".repeat(64);
-  const calls = [];
-  let state = "pending";
-  const db = {
-    async get() { return { status: state, digest }; },
-    async run(_sql, status, _time, note) { calls.push({ status, note }); state = status; },
-  };
-  const id = randomUUID();
-  await recordSnapshotReport(db, id, { result: "error" });
-  assert.equal(state, "error");
-  assert.equal(calls[0].status, "error");
-  await assert.rejects(recordSnapshotReport(db, id, { result: "online" }), (error) => error.status === 400);
-  state = "pending";
-  await assert.rejects(recordSnapshotReport(db, id, { result: "online", digest: "b".repeat(64) }), (error) => error.status === 409);
-  await recordSnapshotReport(db, id, { result: "online", digest });
-  assert.equal(state, "online");
 });

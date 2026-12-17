@@ -1,7 +1,7 @@
 import hashlib
 import io
-import json
 import os
+import shutil
 import sys
 import unittest
 import urllib.error
@@ -12,7 +12,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
-from scripts.pages_snapshot import NoRedirect, extract, main, open_checked
+from scripts.pages_snapshot import GENERATED, PAGES, NoRedirect, download_snapshot, extract, open_checked
 
 
 class SnapshotVerifier(unittest.TestCase):
@@ -109,46 +109,79 @@ class SnapshotVerifier(unittest.TestCase):
                 text = str(error.exception)
                 self.assertIn(f"HTTP {status}", text)
                 self.assertIn("application/json", text)
-                self.assertIn("ray-fixture-123", text)
                 self.assertNotIn("secret response body", text)
         self.assertIsNone(NoRedirect().redirect_request(None, None, None, None, None, None))
 
-    def test_runner_reports_failed_package_without_digest_and_success_with_digest(self):
-        class Response:
-            status = 204
-            headers = {"Content-Type": "application/json"}
-
-            def __enter__(self): return self
-            def __exit__(self, *_args): return False
-
+    def test_runner_exports_only_filtered_failure_metadata(self):
         class Opener:
-            def __init__(self): self.request = None
             def open(self, request, timeout):
-                self.request = request
-                return Response()
+                raise urllib.error.HTTPError(request.full_url, 403, "fixture", {
+                    "Content-Type": "application/json", "CF-Ray": "a6b27dcd1e46eb63-SEA",
+                }, io.BytesIO(b"never expose this body"))
 
-        env_keys = ("REVISION", "SNAPSHOT_DIGEST", "PACKAGE_RESULT", "DEPLOY_RESULT", "REPORT_TOKEN")
+        with TemporaryDirectory(dir=self.data) as area:
+            output = Path(area) / "github-output"
+            previous = os.environ.get("GITHUB_OUTPUT")
+            os.environ["GITHUB_OUTPUT"] = str(output)
+            try:
+                with self.assertRaises(RuntimeError):
+                    open_checked(Opener(), urllib.request.Request("https://api.example.invalid/internal"), 1, "download-snapshot")
+            finally:
+                if previous is None: os.environ.pop("GITHUB_OUTPUT", None)
+                else: os.environ["GITHUB_OUTPUT"] = previous
+            data = output.read_text(encoding="utf-8")
+            self.assertIn("failure_phase=download-snapshot", data)
+            self.assertIn("failure_http=403", data)
+            self.assertIn("failure_type=application/json", data)
+            self.assertNotIn("never expose", data)
+
+    def test_storage_privato_download_digest_allowlist_e_nessun_richiami_al_nas(self):
+        archive = (self.data / "snapshot-fixture.zip").read_bytes()
+        digest = hashlib.sha256(archive).hexdigest()
+        revision = "034d1d63-7c0f-47b3-9155-4099afb61d3a"
+        env_keys = ("PAGES_S3_ENDPOINT", "PAGES_S3_BUCKET", "PAGES_S3_REGION", "PAGES_S3_PREFIX",
+                    "PAGES_S3_READ_ACCESS_KEY_ID", "PAGES_S3_READ_SECRET_ACCESS_KEY", "GITHUB_OUTPUT")
         prior = {key: os.environ.get(key) for key in env_keys}
-        os.environ.update({"REVISION": "034d1d63-7c0f-47b3-9155-4099afb61d3a",
-                           "SNAPSHOT_DIGEST": "", "PACKAGE_RESULT": "failure", "DEPLOY_RESULT": "skipped",
-                           "REPORT_TOKEN": "fixture-report-token"})
         try:
-            opener = Opener()
-            main(["pages_snapshot.py", "report"], opener)
-            failure = json.loads(opener.request.data)
-            self.assertEqual(failure, {"result": "error"})
-            self.assertTrue(opener.request.full_url.endswith("/report"))
-            self.assertEqual(opener.request.get_method(), "POST")
-
-            digest = "c" * 64
-            os.environ.update({"SNAPSHOT_DIGEST": digest, "PACKAGE_RESULT": "success", "DEPLOY_RESULT": "success"})
-            opener = Opener()
-            main(["pages_snapshot.py", "report"], opener)
-            self.assertEqual(json.loads(opener.request.data), {"result": "online", "digest": digest})
-
-            os.environ["SNAPSHOT_DIGEST"] = "bad"
-            with self.assertRaisesRegex(RuntimeError, "digest assente o non valido"):
-                main(["pages_snapshot.py", "report"], Opener())
+            with TemporaryDirectory(dir=self.data) as area:
+                output_file = (Path(area) / "github-output").resolve()
+                os.environ.update({"PAGES_S3_ENDPOINT": "https://account.r2.cloudflarestorage.com",
+                    "PAGES_S3_BUCKET": "private-pages", "PAGES_S3_REGION": "auto", "PAGES_S3_PREFIX": "pages-snapshots",
+                    "PAGES_S3_READ_ACCESS_KEY_ID": "fixture-read-id", "PAGES_S3_READ_SECRET_ACCESS_KEY": "fixture-read-secret",
+                    "GITHUB_OUTPUT": str(output_file)})
+                class Response:
+                    def __init__(self, body): self.body = io.BytesIO(body)
+                    def __enter__(self): return self
+                    def __exit__(self, *_args): return False
+                    def read(self, size=-1): return self.body.read(size)
+                class Opener:
+                    def __init__(self, status=200, body=archive): self.request = None; self.status = status; self.body = body
+                    def open(self, request, timeout):
+                        self.request = request
+                        if self.status != 200:
+                            raise urllib.error.HTTPError(request.full_url, self.status, "fixture", {"Content-Type": "application/json"}, io.BytesIO(b"not logged"))
+                        return Response(self.body)
+                opener = Opener()
+                previous = os.getcwd()
+                os.chdir(area)
+                try:
+                    download_snapshot(opener, revision, digest)
+                    self.assertTrue((Path("pages-artifact") / "index.html").is_file())
+                    names = {path.relative_to("pages-artifact").as_posix() for path in Path("pages-artifact").rglob("*") if path.is_file()}
+                    self.assertTrue(all(name in PAGES or GENERATED.fullmatch(name) for name in names))
+                    self.assertTrue(opener.request.full_url.startswith("https://account.r2.cloudflarestorage.com/private-pages/pages-snapshots/"))
+                    self.assertNotIn("api-gattolandia", opener.request.full_url)
+                    self.assertEqual(opener.request.get_method(), "GET")
+                    self.assertIn("AWS4-HMAC-SHA256", opener.request.get_header("Authorization"))
+                    self.assertIn(f"digest={digest}", output_file.read_text(encoding="utf-8"))
+                    shutil.rmtree("pages-artifact")
+                    with self.assertRaisesRegex(ValueError, "Impronta"):
+                        download_snapshot(Opener(body=archive + b"x"), revision, digest)
+                    self.assertFalse(Path("pages-artifact").exists())
+                    with self.assertRaisesRegex(RuntimeError, "HTTP 404"):
+                        download_snapshot(Opener(status=404), revision, digest)
+                finally:
+                    os.chdir(previous)
         finally:
             for key, value in prior.items():
                 if value is None: os.environ.pop(key, None)

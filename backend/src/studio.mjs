@@ -15,24 +15,6 @@ const read = (row) => ({ id: row.id, version: row.version, updated: row.updated,
 const snapshotFile = (config, id) => join(config.data, "snapshots", id + ".zip");
 export const webpFile = (config, id) => join(config.data, "media", id + ".webp");
 
-export async function recordSnapshotReport(db, id, body = {}) {
-  if (!body || typeof body !== "object" || Array.isArray(body)) throw new HttpError(400, "Esito non valido.");
-  const { digest, result } = body;
-  if (invalidId(id) || !["online", "error"].includes(result) ||
-      (digest !== undefined && (typeof digest !== "string" || !/^[a-f0-9]{64}$/.test(digest))) ||
-      (result === "online" && typeof digest !== "string")) throw new HttpError(400, "Esito non valido.");
-  const target = await db.get("SELECT status,digest FROM releases WHERE id=?", id);
-  if (!target || (digest && !equal(digest, target.digest)) ||
-      (result === "online" && !equal(digest, target.digest)) ||
-      !["pending", result].includes(target.status)) {
-    throw new HttpError(409, "Esito non corrispondente alla revisione attesa.");
-  }
-  if (target.status === result) return;
-  await db.run(`UPDATE releases SET status=?, phase='done', updated=?, note=?
-    WHERE id=? AND digest=? AND status='pending'`,
-    result, Date.now(), result === "error" ? "Il runner ha segnalato un deploy non riuscito." : "", id, target.digest);
-}
-
 async function getDraft(db, id) {
   const draft = !invalidId(id) && await db.get("SELECT * FROM drafts WHERE id=?", id);
   if (!draft) throw new HttpError(404, "Bozza non trovata.");
@@ -113,7 +95,7 @@ export async function mountStudio(app, config, db, auth) {
 
   api.get("/session", async (req, res) => {
     res.json({
-      role: req.identity.role, csrf: req.identity.csrf, local: config.local, publishing: config.publish,
+      role: req.identity.role, csrf: req.identity.csrf, local: config.local, publishing: config.publish && config.pagesReady,
       slots: (await readTemplates()).slots,
       authors: req.identity.role === "owner" ? await approvedAuthors(db) : [],
     });
@@ -205,14 +187,14 @@ export async function mountStudio(app, config, db, auth) {
   });
 
   api.post("/drafts/:id/prepare", auth.owner, async (req, res) => {
-    if (!config.publish) throw new HttpError(503, "Pubblicazione non configurata.");
+    if (!config.publish || !config.pagesReady) throw new HttpError(503, config.publicationError || "Pubblicazione non configurata.");
     const draft = await getDraft(db, req.params.id);
     const { token, errors, source } = await preparation(db, config, req.identity, draft);
     res.json({ version: draft.version, token, errors, slots: source.slots });
   });
 
   api.post("/drafts/:id/publish", auth.owner, async (req, res) => {
-    if (!config.publish) throw new HttpError(503, "Pubblicazione non configurata.");
+    if (!config.publish || !config.pagesReady) throw new HttpError(503, config.publicationError || "Pubblicazione non configurata.");
     if (req.body?.confirm !== true) throw new HttpError(400, "Conferma esplicitamente la pubblicazione.");
     const draft = await getDraft(db, req.params.id);
     const prepared = await preparation(db, config, req.identity, draft);
@@ -248,25 +230,6 @@ export async function mountStudio(app, config, db, auth) {
     if (!result.changes) throw new HttpError(409, "Lo stato è cambiato mentre generavo lo snapshot. Riprova.");
     res.status(202).json({ id, status: "In pubblicazione", simulated: config.local });
   });
-
-  if (!config.local && config.publish) {
-    app.get("/internal/snapshots/:id", async (req, res) => {
-      if (!equal(req.get("Authorization"), `Bearer ${config.env.PAGES_DOWNLOAD_TOKEN}`)) {
-        throw new HttpError(401, "Accesso rifiutato.");
-      }
-      const { id } = req.params;
-      const row = !invalidId(id) && await db.get("SELECT digest FROM releases WHERE id=? AND status='pending'", id);
-      if (!row) throw new HttpError(404, "Revisione non disponibile.");
-      const archive = await readFile(snapshotFile(config, id));
-      if (!equal(hash(archive), row.digest)) throw new HttpError(500, "Impronta dello snapshot non valida.");
-      res.type("application/zip").set("X-Snapshot-SHA256", row.digest).send(archive);
-    });
-    app.post("/internal/snapshots/:id/report", async (req, res) => {
-      if (!equal(req.get("Authorization"), `Bearer ${config.env.PAGES_REPORT_TOKEN}`)) throw new HttpError(401, "Accesso rifiutato.");
-      await recordSnapshotReport(db, req.params.id, req.body ?? {});
-      res.sendStatus(204);
-    });
-  }
 
   let cached;
   return async () => {

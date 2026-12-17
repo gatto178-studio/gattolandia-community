@@ -1,16 +1,16 @@
-name: Pages da snapshot NAS
-run-name: Pages · ${{ inputs.revision || 'vetrina iniziale' }}
+name: Pubblica snapshot Diario su Pages
+run-name: Pages · ${{ inputs.revision }} · ${{ inputs.digest }}
 on:
   workflow_dispatch:
     inputs:
       revision:
-        description: ID revisione dello snapshot NAS
-        required: false
+        description: ID immutabile della revisione Studio
+        required: true
         type: string
-      bootstrap:
-        description: Pubblica la sola vetrina senza articoli (prima installazione)
-        type: boolean
-        default: false
+      digest:
+        description: SHA-256 dello ZIP della revisione
+        required: true
+        type: string
 
 permissions: {}
 concurrency:
@@ -26,40 +26,28 @@ jobs:
       pages: read
     outputs:
       digest: ${{ steps.snapshot.outputs.digest }}
+      failure_phase: ${{ steps.snapshot.outputs.failure_phase }}
+      failure_http: ${{ steps.snapshot.outputs.failure_http }}
+      failure_type: ${{ steps.snapshot.outputs.failure_type }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Verifica il tipo di pubblicazione
-        env:
-          BOOTSTRAP: ${{ inputs.bootstrap }}
-          REVISION: ${{ inputs.revision }}
-        run: |
-          if [[ "$BOOTSTRAP" == true && -n "$REVISION" ]] || [[ "$BOOTSTRAP" != true && -z "$REVISION" ]]; then
-            echo "Indica una revisione NAS oppure scegli la sola vetrina iniziale."
-            exit 1
-          fi
-      - id: pages
-        if: inputs.bootstrap
-        uses: actions/configure-pages@v5
-      - if: inputs.bootstrap
-        uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - if: inputs.bootstrap
-        working-directory: backend
-        env:
-          GATTO_EXPORT: ../pages-artifact
-          GATTO_PAGES_URL: https://gattolandia.gattogamer178.it
-        run: |
-          npm ci --no-audit --no-fund
-          node scripts/local-site.mjs export
       - id: snapshot
-        if: ${{ !inputs.bootstrap }}
+        name: Download and verify private snapshot
         env:
           REVISION: ${{ inputs.revision }}
-          DOWNLOAD_TOKEN: ${{ secrets.PAGES_DOWNLOAD_TOKEN }}
+          SNAPSHOT_DIGEST: ${{ inputs.digest }}
+          PAGES_S3_ENDPOINT: ${{ secrets.PAGES_S3_ENDPOINT }}
+          PAGES_S3_BUCKET: ${{ secrets.PAGES_S3_BUCKET }}
+          PAGES_S3_REGION: ${{ secrets.PAGES_S3_REGION }}
+          PAGES_S3_PREFIX: ${{ secrets.PAGES_S3_PREFIX }}
+          PAGES_S3_READ_ACCESS_KEY_ID: ${{ secrets.PAGES_S3_READ_ACCESS_KEY_ID }}
+          PAGES_S3_READ_SECRET_ACCESS_KEY: ${{ secrets.PAGES_S3_READ_SECRET_ACCESS_KEY }}
         run: python3 backend/scripts/pages_snapshot.py download
+      - name: "Diagnostic | phase=${{ steps.snapshot.outputs.failure_phase || 'download-snapshot' }} | http=${{ steps.snapshot.outputs.failure_http || 'n/a' }} | type=${{ steps.snapshot.outputs.failure_type || 'unknown' }}"
+        if: always()
+        run: echo "Esito tecnico filtrato disponibile nei metadati del job."
       - uses: actions/upload-pages-artifact@v4
         with:
           path: pages-artifact
@@ -78,22 +66,3 @@ jobs:
     steps:
       - id: deploy
         uses: actions/deploy-pages@v4
-
-  report:
-    needs: [package, deploy]
-    if: always() && !inputs.bootstrap
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - env:
-          REVISION: ${{ inputs.revision }}
-          SNAPSHOT_DIGEST: ${{ needs.package.outputs.digest }}
-          PACKAGE_RESULT: ${{ needs.package.result }}
-          DEPLOY_RESULT: ${{ needs.deploy.result }}
-          REPORT_TOKEN: ${{ secrets.PAGES_REPORT_TOKEN }}
-        run: python3 backend/scripts/pages_snapshot.py report

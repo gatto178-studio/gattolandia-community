@@ -10,6 +10,12 @@ github:
   issuesRepo: ""
   pagesRepo: "gatto178-studio/gattolandia-community"
   pagesRef: "main"
+pagesStorage:
+  # Endpoint S3 HTTPS dell'account/bucket privato; senza credenziali nell'URL.
+  endpoint: ""
+  bucket: ""
+  region: "auto"
+  prefix: "pages-snapshots"
 integrations:
   oauth: false
   forms: false

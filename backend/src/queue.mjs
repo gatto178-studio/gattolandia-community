@@ -1,5 +1,7 @@
 import { formEnabled } from "./config.mjs";
 import { RemoteError, ensureRemoteResult } from "./integrations.mjs";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 
 const hour = 3600_000;
 
@@ -15,7 +17,7 @@ export async function makeQueue(config, db, adapter, noticeWork) {
     const destination = job.target === "dm" ? "owner-dm" :
       job.kind === "application" ? "applications-channel" : "suggestions-channel";
     console.warn(JSON.stringify({ event: "discord_delivery", destination, reference: job.submission,
-      http: error.httpStatus || 0, code: error.discordCode, kind: error.kind }));
+      operation: error.operation || "unknown", http: error.httpStatus || 0, code: error.discordCode, kind: error.kind }));
   }
 
   async function delivery(row, now) {
@@ -95,15 +97,42 @@ export async function makeQueue(config, db, adapter, noticeWork) {
       phase, now + delay, note, now, row.id);
     try {
       if (row.phase === "queued") {
+        const archive = await readFile(join(config.data, "snapshots", `${row.id}.zip`));
+        await adapter.uploadSnapshot(row, archive);
         await db.run("UPDATE releases SET phase='dispatching' WHERE id=? AND status='pending'", row.id);
         await adapter.dispatch(row);
         await later("reconcile", config.tick);
         return;
       }
       const result = await adapter.releaseStatus(row);
-      if (result === "online") await stop("online");
+      if (result?.status === "online" && result.digest === row.digest && Number.isSafeInteger(result.runId) &&
+          Number.isSafeInteger(result.attempt)) {
+        await db.run("UPDATE releases SET workflow_run_id=?,workflow_run_attempt=? WHERE id=? AND status='pending'",
+          result.runId, result.attempt, row.id);
+        await stop("online");
+      }
       else if (result === "error") await stop("error", "Il runner ha segnalato un deploy non riuscito.");
-      else if (result === "unverified") await stop("error", "Il run è terminato, ma il digest non è stato confermato dal servizio NAS.");
+      else if (result?.status === "error") {
+        const diagnostics = Array.isArray(result.diagnostics) ? result.diagnostics.slice(0, 3).map((item) => {
+          const phase = typeof item.phase === "string" && /^[a-z0-9-]{1,41}$/i.test(item.phase) ? item.phase : item.stage;
+          const stage = typeof item.stage === "string" && /^[a-z-]{1,20}$/i.test(item.stage) ? item.stage : "runner";
+          const http = Number.isInteger(item.http) && item.http >= 100 && item.http <= 599 ? ` HTTP ${item.http}` : "";
+          return `${stage}:${phase}${http}`;
+        }).join("; ") : "runner:errore";
+        const runUrl = typeof result.runUrl === "string" && /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/actions\/runs\/[1-9]\d*$/.test(result.runUrl) ? result.runUrl : "";
+        if (Number.isSafeInteger(result.runId) && Number.isSafeInteger(result.attempt)) {
+          await db.run("UPDATE releases SET workflow_run_id=?,workflow_run_attempt=? WHERE id=? AND status='pending'",
+            result.runId, result.attempt, row.id);
+        }
+        await stop("error", `RUN_FAILURE|${diagnostics}|${runUrl}`.slice(0, 400));
+      }
+      else if (result?.status === "running") {
+        if (Number.isSafeInteger(result.runId) && Number.isSafeInteger(result.attempt)) {
+          await db.run("UPDATE releases SET workflow_run_id=?,workflow_run_attempt=? WHERE id=? AND status='pending'",
+            result.runId, result.attempt, row.id);
+        }
+        await later("reconcile", Math.min(hour, config.tick * 8));
+      } else if (result === "online" && config.local) await stop("online");
       else await later("reconcile", Math.min(hour, config.tick * 8),
         now - row.created > hour ? "Conferma del deploy ancora assente. Controlla la revisione nel runner." : "");
     } catch (error) {
@@ -111,6 +140,8 @@ export async function makeQueue(config, db, adapter, noticeWork) {
         await stop("error", error.message);
       } else if (row.phase === "queued" && error instanceof RemoteError && error.kind === "retry") {
         await later("queued", Math.max(config.tick, error.delay), error.message);
+      } else if (row.phase === "queued" && !(error instanceof RemoteError)) {
+        await stop("error", "Preparazione o caricamento dello snapshot non riusciti.");
       } else {
         await later("reconcile", Math.min(hour, config.tick * 8), "In attesa di verifica del runner.");
       }
@@ -124,6 +155,21 @@ export async function makeQueue(config, db, adapter, noticeWork) {
       await db.run("DELETE FROM sessions WHERE expires<=?", now);
       await db.run("DELETE FROM oauth_states WHERE expires<=?", now);
       await db.run("DELETE FROM rates WHERE expires<=?", now);
+      if (config.publish && config.pagesReady && adapter.expireSnapshot) {
+        const expired = await db.all(`SELECT id FROM releases
+          WHERE status IN ('online','error') AND storage_deleted_at IS NULL AND updated<?
+          ORDER BY updated LIMIT 100`, now - 30 * 86400_000);
+        for (const release of expired) {
+          try {
+            await adapter.expireSnapshot(release);
+            await db.run("UPDATE releases SET storage_deleted_at=? WHERE id=? AND status IN ('online','error') AND storage_deleted_at IS NULL",
+              now, release.id);
+          } catch (error) {
+            console.warn(JSON.stringify({ event: "pages_snapshot_expire", status: error.httpStatus || 0,
+              kind: error.kind || "error" }));
+          }
+        }
+      }
       await db.run(`DELETE FROM submissions WHERE created<? AND NOT EXISTS (
         SELECT 1 FROM deliveries WHERE submission=submissions.id AND state IN ('queued','uncertain','processing','review')
       )`, now - config.retentionDays * 86400_000);
@@ -152,7 +198,7 @@ export async function makeQueue(config, db, adapter, noticeWork) {
     }
     await noticeWork(now);
     if (config.publish) {
-      const pending = await db.get("SELECT id,phase,created FROM releases WHERE status='pending' AND next<=?", now);
+      const pending = config.publish && config.pagesReady && await db.get("SELECT id,phase,created,digest,workflow_run_id,workflow_run_attempt FROM releases WHERE status='pending' AND next<=?", now);
       if (pending) await release(pending, now);
     }
   }

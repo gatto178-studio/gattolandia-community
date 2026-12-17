@@ -163,11 +163,13 @@ export function mountNewsletter(app, config, db, auth, express) {
   const guards = [auth.session, auth.owner];
   const mutations = [...guards, auth.csrf, enabled];
 
-  app.get(route, ...guards, async (_req, res) => {
+  app.get(route, ...guards, async (req, res) => {
     const rows = await db.all(`SELECT a.*,(SELECT COUNT(*) FROM notice_jobs j WHERE j.announcement=a.id AND j.kind='announcement') AS total
       FROM announcements a ORDER BY updated DESC`);
     const status = await db.all("SELECT announcement,kind,state,COUNT(*) AS total FROM notice_jobs WHERE announcement IS NOT NULL GROUP BY announcement,kind,state");
-    res.json({ rows, status, articles: await liveArticles(db), enabled: config.newsletter });
+    const proofs = await db.all(`SELECT announcement,state,created FROM notice_jobs
+      WHERE kind='preview' AND actor=? AND announcement IS NOT NULL ORDER BY created DESC`, req.identity.id);
+    res.json({ rows, status, proofs, articles: await liveArticles(db), enabled: config.newsletter });
   });
   app.post(route, ...mutations, async (req, res) => {
     const draft = announcement(req.body);
@@ -257,7 +259,7 @@ export async function makeNoticeWorker(config, db, adapter) {
       const dest = ensureRemoteResult(await adapter.openDM(row.actor));
       await db.run("UPDATE notice_jobs SET dest=? WHERE id=?", dest, row.id);
       if (!await eligible()) return await record("cancelled");
-      const remote = ensureRemoteResult(await adapter.sendDM(dest, row.id, contentFor(config, row, notice)));
+      const remote = ensureRemoteResult(await adapter.sendDM(dest, row.id, contentFor(config, row, notice), `newsletter:${row.kind}`));
       await record("accepted", 0, remote);
     } catch (error) {
       if (error?.service === "Discord") {

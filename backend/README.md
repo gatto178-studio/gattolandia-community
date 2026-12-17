@@ -105,7 +105,13 @@ Per avviare la copia, tagga l’immagine come `gattolandia-community-recovery-na
 1. **NAS.** Usa il volume Docker su disco locale al NAS, mai un database SQLite su SMB/NFS. Avvia un’unica istanza del servizio e usa il suo utente senza privilegi. Copia `config.example.yml` in `config.yml` e `.env.example` in `.env` sul NAS con accesso limitato. Genera `GATTO_SECRET` con almeno 32 byte casuali esadecimali. Mantieni tutte le integrazioni su `false` durante la predisposizione.
 2. **Accesso Studio.** Registra in futuro una app OAuth Discord con redirect `https://api-gattolandia.gattogamer178.it/auth/discord/callback` e scope `identify`. Configura client ID e secret in ambiente. Metti l’ID owner fra virgolette in YAML. Gli eventuali editor legacy vengono importati solo per ID sconosciuti al DB; le righe revocate impediscono che il YAML riattivi il ruolo. Il servizio rivalida i grant dal DB a ogni richiesta protetta. Gli editor approvati si amministrano da Accessi Studio. Gli editor possono creare, salvare e ripristinare bozze, mentre solo l’owner può confermare un export.
 3. **Moduli.** Conferma titolare e modalità per esercitare i diritti, periodi sul NAS, copie di backup, conservazione su Discord e GitHub e gestione degli esiti in sospeso. Pubblica l’informativa aggiornata. Compila `privacy.controller`, `retentionDays` (1–365), `retentionNotice` e porta `confirmed` a `true` solo dopo la verifica. Il contatto privacy scelto è [gatto_gamer178](https://discord.com/users/855094337985314817). Verifica permessi effettivi nei due canali Discord riservati e distinti, compreso lo storico per il bot. Configura ID server, canali e destinatario DM. Il token GitHub per i suggerimenti deve essere limitato a **Issues: write** nella sola repo privata configurata. Verifica che il token veda la repo come privata. Attiva `forms` solo dopo questi passaggi.
-4. **GitHub Pages.** Quando saranno autorizzate le modifiche remote, imposta la sorgente su GitHub Actions e configura l’ambiente `github-pages`. Mantieni `pages-snapshot.yml` sul ref configurato. Solo per la prima installazione, il workflow può generare la vetrina vuota con `bootstrap=true` e revisione vuota. Non usare questa opzione dopo aver pubblicato articoli: sostituirebbe il Diario con lo stato vuoto. L’export iniziale usa canonical e sitemap dell’URL fornito da Pages. Configura il dominio definitivo prima di attivare gli snapshot NAS, che usano quel dominio. La credenziale NAS per il dispatch ha solo **Actions: write** nella repo pubblica ed è distinta da quella delle Issues. Genera due segreti esadecimali indipendenti di almeno 32 byte, `PAGES_DOWNLOAD_TOKEN` e `PAGES_REPORT_TOKEN`, e configura i corrispondenti secret nel runner. Il job che fa deploy ha `pages: write` e `id-token: write`. Lo snapshot è letto dal solo host API fisso con digest SHA-256 e viene estratto in un percorso nuovo con una allowlist. Nessuna credenziale ha bisogno di scrivere commit. [GitHub, workflow personalizzati per Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages)
+4. **GitHub Pages.** Configura la sorgente Pages su GitHub Actions e l’ambiente `github-pages`. Per il Diario, prepara un bucket S3 compatibile **privato** e dedicato agli snapshot Pages; non usare un bucket pubblico. In `config.yml`, `pagesStorage.endpoint` è l’endpoint HTTPS dell’account, `bucket` il nome del bucket, `region` la regione di firma (per R2 `auto`) e `prefix` il prefisso isolato `pages-snapshots`. In `backend/.env`, configura `PAGES_S3_WRITE_ACCESS_KEY_ID` e `PAGES_S3_WRITE_SECRET_ACCESS_KEY` per il backend: accesso limitato al solo bucket/prefisso, con `PutObject` e `DeleteObject`; non dare permessi di lista né accesso ad altri bucket. Mantieni `GITHUB_PAGES_TOKEN` separato, limitato a **Actions: write** nella repo pubblica, per dispatch e lettura dei run.
+
+   Nel repository GitHub configura questi **Actions Secrets** per il runner: `PAGES_S3_ENDPOINT`, `PAGES_S3_BUCKET`, `PAGES_S3_REGION`, `PAGES_S3_PREFIX`, `PAGES_S3_READ_ACCESS_KEY_ID`, `PAGES_S3_READ_SECRET_ACCESS_KEY`. L’identità runner deve avere solo `GetObject` sul bucket/prefisso; non `ListBucket`, scrittura o accesso ad altri oggetti. Queste credenziali sono distinte da quelle di scrittura del backend e non sono input del workflow. Il dispatch passa soltanto ID revisione e SHA-256. Il workflow legge la chiave deterministica `pages-snapshots/<revisione>.zip`, verifica digest e allowlist prima di creare l’artefatto. Il job Pages mantiene `pages: write` e `id-token: write`; non esegue callback al NAS e non usa URL firmati.
+
+   Dopo il passaggio alla nuova revisione, rimuovi dalle copie operative i vecchi `PAGES_DOWNLOAD_TOKEN` e `PAGES_REPORT_TOKEN`: non sono più letti né dall’applicazione né dal workflow. Non rimuovere o ruotare `GITHUB_PAGES_TOKEN`, usato dal backend per dispatch e monitoraggio.
+
+   Il backend associa il run all’esatto nome `Pages · <ID revisione> · <SHA-256>`, memorizza ID e tentativo GitHub e, dopo un riavvio, interroga quel run specifico. I vecchi rilasci ancora pendenti sono riconciliati solo per stato: un run vecchio concluso non viene mai dichiarato Online e il vecchio percorso NAS non viene richiamato. “Online” richiede il job di packaging riuscito, la fase “Download and verify private snapshot” riuscita, il digest atteso nel nome del run e il deploy Pages riuscito. L’errore lascia intatto l’ultimo snapshot online. Gli ZIP privati restano disponibili mentre la release è pendente; il backend li elimina dopo 30 giorni solo per release terminali `Online` o `Errore`. Se il backend resta spento, gli oggetti restano nel bucket: non impostare una scadenza automatica del bucket che possa cancellare un oggetto ancora in uso. Nessuna credenziale scrive commit. [GitHub, workflow personalizzati per Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages)
 5. **DNS e Tunnel.** Solo in futuro e con autorizzazione, collega `gattolandia.gattogamer178.it` a Pages e associa `api-gattolandia.gattogamer178.it` al Tunnel con origine `http://nas:8780`. La Compose non pubblica porte. Il profilo `tunnel` usa il token gestito dal provider. Imposta `trustTunnel: true` solo quando raggiungere l’origine è possibile esclusivamente attraverso la rete privata del connettore, perché il servizio usa l’IP inoltrato da Cloudflare per la limitazione. Verifica TLS, restrizione dell’accesso agli endpoint interni ai token previsti, origini CORS e assenza di cache del pannello prima di attivare i servizi. [Cloudflare, configurazione dei tunnel](https://developers.cloudflare.com/tunnel/get-started/)
 
 Controllo sintattico Compose eseguibile senza un NAS o file reali, dalla root:
@@ -129,7 +135,7 @@ docker compose --env-file backend/.env.example -f backend/compose.yml config --n
 - Le sessioni OAuth durano al massimo otto ore. Le compila il server usando cookie `HttpOnly`, `SameSite=Lax` e `Secure` in produzione. I token OAuth non sono memorizzati nel browser o nel database. L’upload accetta 6 MiB, 16 megapixel e 5.000 px per lato al massimo, nei soli formati JPEG, PNG e WebP statici. La copia pubblica viene ricodificata in WebP fino a 1.680 px, senza metadati.
 - La raccolta raccoglie solo i campi indicati nell’informativa. Sul NAS la pulizia è automatica per gli invii oltre il periodo configurato con consegne concluse. I casi `review` e gli invii ancora in elaborazione vanno gestiti dall’operatore entro il periodo concordato. La conservazione presso i servizi di destinazione e nei backup va configurata separatamente. La cronologia delle bozze e i loro media non pubblicati risiedono sul volume privato e vanno gestiti come copia editoriale.
 - Per un backup coerente, ferma il servizio NAS, aspetta che sia arrestato e salva l’intero volume privato come insieme, comprendendo SQLite, eventuale WAL, media e snapshot. Cifra e limita l’accesso al backup. Per ripristinare, ferma l’istanza, ripristina in un volume vuoto con proprietario e permessi coerenti e avvia una sola istanza. Verifica salute, archivio, revisioni e coerenza dei file. Prima di riattivare invii su un backup precedente, confronta i riferimenti con gli esiti effettivi presso i destinatari per evitare doppie consegne.
-- Lo stato **Online** arriva solo dopo un esito positivo del deploy di quella revisione. Il runner riceve esclusivamente l’ID e legge lo ZIP immutabile dal NAS. Lo snapshot include tutto il Diario online e le sole immagini pubbliche ricodificate. Se la generazione o il deploy fallisce, l’ultima release confermata resta il riferimento. Le copie di prova appartengono al profilo locale e gli endpoint del workflow sono disabilitati in quel profilo.
+- Lo stato **Online** arriva solo dopo un esito positivo del deploy Pages del run associato all’ID revisione e al digest atteso. Il runner legge lo ZIP dallo storage privato, senza collegarsi al NAS. Lo snapshot include tutto il Diario online e le sole immagini pubbliche ricodificate. Se generazione, upload, download, validazione o deploy falliscono, l’ultima release confermata resta il riferimento. Le copie di prova appartengono al profilo locale e il workflow GitHub non viene chiamato nel profilo locale.
 ## Lancio dei flussi pubblici
 
 La vetrina funziona anche con l’API spenta. La disponibilità proviene da `GET /api/public/availability`, senza cookie e con CORS limitato all’origine esatta. Un controllo negativo o illeggibile non rende interattivi i moduli.
@@ -139,7 +145,7 @@ La vetrina funziona anche con l’API spenta. La disponibilità proviene da `GET
 3. Confermare i dati dell’informativa, le destinazioni, le basi per finalità e la conservazione prima di scegliere i flag. In un ambiente controllato provare `oauth` con callback `/auth/discord/callback` e scope `identify`, poi `newsletter` con consenso, DM bloccato, conferma e revoca. Verificare che una revoca precedente all’invio escluda il destinatario.
 4. Abilitare in ambiente controllato `forms` e scegliere separatamente `applications` e `suggestions`. La candidatura richiede bot, server, canale riservato e destinatario DM. Il suggerimento richiede canale dedicato e token Issues della sola repository privata `gatto178-studio/gattolandia`. Verificare ricevuta, consegna e recupero dopo un esito ambiguo. Nei file precedenti, omettere le due opzioni individuali mantiene il significato di `forms: true`.
 5. Lasciare `bugReports: false` finché sono approvati informativa e avviso pubblico e verificati `privacy.publicBugConfirmed` e `GITHUB_PUBLIC_BUG_TOKEN`, dedicato alla sola repository pubblica `gatto178-studio/gattolandia-community` con permesso **Issues: write** e distinto dai token per Issue private e Pages. Il nuovo invio crea direttamente un’Issue con i soli campi del modulo: non salva payload, riferimenti, esiti o coda nel database NAS; non importa file o link. Per una segnalazione con foto/video usare il modulo GitHub manuale. Un esito remoto ambiguo non viene riprovato automaticamente: il visitatore riceve l’avviso e il link alle Issue. Il rate limit e la chiave anti-doppio invio sono temporanei in memoria del singolo processo, non una deduplica persistente.
-6. Aprire un flusso per volta, dopo una prova reale autorizzata con account e destinazioni di prova. `pages` abilita la pubblicazione da Studio e ha un rilascio indipendente. Per rollback spegnere il flag interessato nella configurazione autorizzata, verificare che il modulo scompaia e sospendere la rispettiva coda. Verificare gli esiti incerti prima di riprendere; non rispedire manualmente alla cieca. Per la vetrina usare l’ultimo snapshot noto e completo, senza avviare bootstrap.
+6. Aprire un flusso per volta, dopo una prova reale autorizzata con account e destinazioni di prova. `pages` abilita la pubblicazione da Studio e ha un rilascio indipendente. Per rollback spegnere il flag interessato nella configurazione autorizzata, verificare che il modulo scompaia e sospendere la rispettiva coda. Verificare gli esiti incerti prima di riprendere; non rispedire manualmente alla cieca. Per la vetrina ripristinare lo snapshot precedente completo; non generare un export vuoto per sostituire il Diario.
 
 ### Informativa da approvare e regole da discutere
 
@@ -252,9 +258,14 @@ flag di raccolta e da `privacy.confirmed`. Prima di abilitarlo, verificare che
 il container monti `backend/config.yml` in sola lettura, che il repository e
 ref siano `gatto178-studio/gattolandia-community` e `main`, che OAuth resti
 attivo, che `GITHUB_PAGES_TOKEN` sia dedicato con Actions: write e che
-`PAGES_DOWNLOAD_TOKEN` e `PAGES_REPORT_TOKEN` siano presenti e configurati
-separatamente nel runner. La presenza dei nomi nel file ambiente non prova
-scope o segreti del runner. Dopo il solo cambio `pages: true`, ricreare il
+`pagesStorage` e le credenziali `PAGES_S3_WRITE_ACCESS_KEY_ID` e
+`PAGES_S3_WRITE_SECRET_ACCESS_KEY` siano configurati. Nel runner devono essere
+presenti i sei Actions Secrets `PAGES_S3_ENDPOINT`, `PAGES_S3_BUCKET`,
+`PAGES_S3_REGION`, `PAGES_S3_PREFIX`, `PAGES_S3_READ_ACCESS_KEY_ID` e
+`PAGES_S3_READ_SECRET_ACCESS_KEY`; la loro presenza non prova i permessi IAM.
+Se manca la configurazione storage, backend e Studio si avviano ma la sola
+pubblicazione resta disabilitata con un errore esplicito. Dopo il cambio
+`pages: true`, ricreare il
 servizio senza build né `--renew-anon-volumes`, conservando volume, tunnel,
 OAuth e segreti; controllare health, accesso Studio e disponibilità. Questo
 abilita il pannello, ma non prova un dispatch né pubblica una bozza.
@@ -268,6 +279,11 @@ runner salva prima l’URL `html_url` esatto restituito da GitHub; il messaggio 
 canale contiene il link verificato all’issue privata. Se l’issue è già stata
 creata, i retry riguardano il solo messaggio Discord. Le vecchie consegne con
 solo numero e senza URL restano in verifica manuale e non ricreano l’issue.
+Il nonce Discord è un hash stabile di invio, canale e tipo consegna: retry e
+riavvii mantengono lo stesso nonce nella stessa destinazione, mentre il canale
+e il DM della candidatura ne hanno due distinti. I log separano apertura del
+DM e invio del messaggio e contengono solo destinazione logica, riferimento,
+operazione, HTTP e codice Discord.
 
 Il test DM Studio distingue l’accodamento (HTTP 202) dalla consegna: la scheda
 mostra il risultato della coda, che diventa accettato, bloccato o errore solo
@@ -276,12 +292,22 @@ dopo la risposta dell’adapter Discord. La presenza online è facoltativa trami
 avviata nel profilo locale e non blocca le chiamate Discord HTTP se il Gateway
 non è raggiungibile.
 
-Il job `report` del workflow Pages viene eseguito anche quando `package` o
-`deploy` falliscono. Un errore di download può essere riportato senza digest;
-`Online` richiede invece package e deploy riusciti, un callback autenticato e
-il digest identico a quello della revisione NAS in attesa. Il runner stampa la
-fase, lo status HTTP, il tipo di risposta e l’eventuale Ray ID, senza stampare
-body o credenziali. Il callback non sostituisce la revisione online precedente.
+Il workflow Pages non effettua chiamate all’API del NAS. Il backend prepara lo
+ZIP con l’allowlist di `backend/src/content.mjs`, verifica il digest e lo
+carica con chiave univoca `pages-snapshots/<release-id>.zip`; una condizione
+S3 `If-None-Match: *` impedisce di sovrascrivere una chiave esistente. Il
+dispatch contiene solo release ID e digest. Lo Studio riconcilia l’esatto run
+GitHub con nome `Pages · <release-id> · <digest>` e memorizza ID e tentativo
+del run; non sceglie il run più recente. Un run terminale fallito mostra fase,
+HTTP filtrato e link GitHub quando disponibili. Il runner non riceve callback:
+un deploy è Online solo se l’esatto run ha verificato il digest, ha caricato
+l’artefatto pubblico e ha completato con successo il deploy Pages. I run
+precedenti e il sito online restano intatti se una fase fallisce. Gli ZIP
+privati restano mentre una release è pendente e vengono eliminati dal backend
+solo dopo 30 giorni da uno stato terminale; se il backend resta spento, non
+scadono automaticamente. Non applicare una lifecycle rule al bucket senza un
+meccanismo che escluda i run in corso. La prova personale dei messaggi resta
+separata dall’esito degli annunci agli iscritti.
 Il Dockerfile normalizza i permessi delle sorgenti nell’immagine e verifica in
 build la lettura di un file reso temporaneamente restrittivo, mantenendo il
 processo finale come utente `node`.

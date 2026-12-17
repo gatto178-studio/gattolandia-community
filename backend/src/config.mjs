@@ -34,7 +34,9 @@ export function localConfig(overrides = {}) {
     origins: [`http://127.0.0.1:${port}`, "http://127.0.0.1:8000"],
     data: resolve(process.env.GATTO_LOCAL_DATA || "data/local"), secret: randomBytes(32).toString("hex"),
     owner: localActors.owner, editors: [localActors.editor],
-    collect: true, bugReports: true, publish: true, newsletter: true, oauth: false, gatewayPresence: false, retentionDays: 7, noticeRetentionDays: 7,
+    collect: true, bugReports: true, publish: true, pagesReady: true, publicationError: "",
+    pagesStorage: { endpoint: "https://storage.example.invalid", bucket: "gattolandia-test", region: "auto", prefix: "pages" },
+    newsletter: true, oauth: false, gatewayPresence: false, retentionDays: 7, noticeRetentionDays: 7,
     tick: 250, ...overrides,
   };
 }
@@ -54,6 +56,7 @@ export async function configuration(local) {
   const github = config.github ?? {};
   const privacy = config.privacy ?? {};
   const integrations = config.integrations ?? {};
+  const pagesStorage = config.pagesStorage ?? {};
   if (!snowflake.test(ids.owner) || typeof ids.owner !== "string" ||
       !Array.isArray(ids.editors) ||
       !ids.editors.every((id) => typeof id === "string" && snowflake.test(id))) {
@@ -102,19 +105,26 @@ export async function configuration(local) {
       [env.GITHUB_ISSUES_TOKEN, env.GITHUB_PAGES_TOKEN].includes(env.GITHUB_PUBLIC_BUG_TOKEN))) {
     throw new Error("Conferma l’inoltro pubblico e configura un token dedicato alle issue della vetrina.");
   }
-  if (publish && (!oauth || github.pagesRepo !== "gatto178-studio/gattolandia-community" ||
-      !github.pagesRef || !env.GITHUB_PAGES_TOKEN ||
-      !/^[a-f0-9]{64,}$/i.test(env.PAGES_DOWNLOAD_TOKEN || "") ||
-      !/^[a-f0-9]{64,}$/i.test(env.PAGES_REPORT_TOKEN || "") ||
-      env.PAGES_DOWNLOAD_TOKEN === env.PAGES_REPORT_TOKEN ||
-      env.GITHUB_ISSUES_TOKEN === env.GITHUB_PAGES_TOKEN)) {
-    throw new Error("Configura credenziali e destinazioni separate per Pages.");
-  }
+  const pagesStorageValid = typeof pagesStorage.endpoint === "string" &&
+    /^https:\/\/[A-Za-z0-9.-]+(?::[0-9]+)?\/?$/.test(pagesStorage.endpoint) &&
+    typeof pagesStorage.bucket === "string" && /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(pagesStorage.bucket) &&
+    typeof pagesStorage.region === "string" && /^[a-z0-9-]{1,32}$/.test(pagesStorage.region) &&
+    typeof pagesStorage.prefix === "string" && /^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(pagesStorage.prefix);
+  const pagesStorageCredentials = typeof env.PAGES_S3_WRITE_ACCESS_KEY_ID === "string" && !!env.PAGES_S3_WRITE_ACCESS_KEY_ID &&
+    typeof env.PAGES_S3_WRITE_SECRET_ACCESS_KEY === "string" && !!env.PAGES_S3_WRITE_SECRET_ACCESS_KEY;
+  const pagesGithubReady = github.pagesRepo === "gatto178-studio/gattolandia-community" && !!github.pagesRef && !!env.GITHUB_PAGES_TOKEN;
+  const pagesReady = publish && oauth && pagesGithubReady && pagesStorageValid && pagesStorageCredentials;
+  const publicationError = !publish ? "Pubblicazione non abilitata nella configurazione." :
+    !oauth ? "Completa prima l’accesso owner allo Studio." :
+      !pagesGithubReady ? "Configura repo, ref e token Actions di GitHub Pages." :
+        !pagesStorageValid ? "Completa endpoint, bucket, regione e prefisso dello storage privato Pages." :
+          !pagesStorageCredentials ? "Configura le credenziali di scrittura dello storage privato Pages." : "";
   return {
     local: false, host: "0.0.0.0", port: 8780, api: apiOrigin, origins: [publicOrigin],
     owner: ids.owner, editors: ids.editors, ids, github,
     data: resolve(env.GATTO_DATA || "data/service"), secret: env.GATTO_SECRET,
-    privacy, retentionDays: privacy.retentionDays || 7, noticeRetentionDays: privacy.noticeRetentionDays, oauth, collect, formKinds, bugReports, publish, newsletter, gatewayPresence,
+    privacy, retentionDays: privacy.retentionDays || 7, noticeRetentionDays: privacy.noticeRetentionDays, oauth, collect, formKinds, bugReports,
+    publish, pagesReady, publicationError, pagesStorage, newsletter, gatewayPresence,
     tick: 2500, env,
     trustTunnel: config.trustTunnel === true,
   };

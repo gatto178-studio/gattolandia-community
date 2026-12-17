@@ -1,4 +1,7 @@
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { publicBugRepo } from "./config.mjs";
+import { deletePagesSnapshot, uploadPagesSnapshot } from "./pages-storage.mjs";
 
 export class RemoteError extends Error {
   constructor(kind, message, delay = 0, details = {}) {
@@ -8,6 +11,7 @@ export class RemoteError extends Error {
     this.service = details.service || "";
     this.httpStatus = details.httpStatus || 0;
     this.discordCode = Number.isInteger(details.discordCode) ? details.discordCode : null;
+    this.operation = details.operation || "";
   }
 }
 
@@ -20,6 +24,9 @@ const allowedMentions = { parse: [], users: [], roles: [], replied_user: false }
 const clipped = (value, limit) => String(value ?? "").slice(0, limit);
 const actionRow = (...components) => ({ type: 1, components });
 const linkButton = (label, href) => ({ type: 2, style: 5, label, url: href });
+const discordNonce = (reference, channel, delivery) => createHash("sha256")
+  .update(`gattolandia-v1\0${reference}\0${channel}\0${delivery}`)
+  .digest("base64url").slice(0, 25);
 
 function embedMessage(embed, components = []) {
   return { embeds: [embed], ...(components.length ? { components } : {}), allowed_mentions: allowedMentions };
@@ -72,6 +79,20 @@ export function issueFor(job) {
   };
 }
 
+const parseRunDiagnostic = (job, stage) => {
+  const entry = job?.steps?.find((step) => typeof step.name === "string" && step.name.startsWith("Diagnostic |"));
+  const match = entry?.name.match(/^Diagnostic \| phase=([a-z0-9-]{1,41}) \| http=(n\/a|[1-5]\d{2}) \| type=([A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+|unknown)$/i);
+  return match ? { stage, phase: match[1], http: match[2] === "n/a" ? 0 : Number(match[2]), type: match[3] } :
+    { stage, phase: stage, http: 0, type: "", ray: "" };
+};
+
+const runUrl = (run, repo) => {
+  const prefix = `https://github.com/${repo}/actions/runs/`;
+  const suffix = typeof run.html_url === "string" && run.html_url.startsWith(prefix) ? run.html_url.slice(prefix.length) : "";
+  return /^[1-9]\d*$/.test(suffix) ? run.html_url :
+    Number.isSafeInteger(run.id) && run.id > 0 ? `https://github.com/${repo}/actions/runs/${run.id}` : "";
+};
+
 export function publicBugIssue(fields) {
   const sections = [["Pagina", fields.page], ["Problema", fields.problem], ["Atteso", fields.expected],
     ["Passaggi", fields.steps], ["Dispositivo", fields.device], ["Sistema operativo", fields.os],
@@ -83,7 +104,7 @@ export function publicBugIssue(fields) {
   };
 }
 
-async function remote(url, headers, body, method = body === undefined ? "GET" : "POST", service = "servizio", fetchImpl = fetch) {
+async function remote(url, headers, body, method = body === undefined ? "GET" : "POST", service = "servizio", fetchImpl = fetch, operation = "") {
   let response;
   try {
     response = await fetchImpl(url, {
@@ -92,7 +113,7 @@ async function remote(url, headers, body, method = body === undefined ? "GET" : 
     });
   } catch {
     throw new RemoteError(method === "GET" ? "retry" : "uncertain", "Operazione remota senza risposta.", 0,
-      { service, httpStatus: 0 });
+      { service, httpStatus: 0, operation });
   }
   let errorBody;
   if (!response.ok && response.status !== 204) errorBody = await response.json().catch(() => null);
@@ -101,18 +122,18 @@ async function remote(url, headers, body, method = body === undefined ? "GET" : 
     const retry = Math.max(Number(response.headers.get("retry-after")) || 0,
       (Number(response.headers.get("x-ratelimit-reset")) || 0) - Date.now() / 1000, 10);
     throw new RemoteError("retry", "Limite del servizio remoto.", retry * 1000,
-      { service, httpStatus: response.status, discordCode });
+      { service, httpStatus: response.status, discordCode, operation });
   }
   if (response.status >= 500) throw new RemoteError(method === "GET" ? "retry" : "uncertain", "Servizio remoto non disponibile.", 0,
-    { service, httpStatus: response.status, discordCode });
+    { service, httpStatus: response.status, discordCode, operation });
   if (!response.ok) throw new RemoteError("failed", `Servizio remoto: HTTP ${response.status}${discordCode ? ` · Discord ${discordCode}` : ""}.`, 0,
-    { service, httpStatus: response.status, discordCode });
+    { service, httpStatus: response.status, discordCode, operation });
   if (response.status === 204) return null;
   try {
     return await response.json();
   } catch {
     throw new RemoteError(method === "GET" ? "retry" : "uncertain", "Risposta remota illeggibile.", 0,
-      { service, httpStatus: response.status, discordCode });
+      { service, httpStatus: response.status, discordCode, operation });
   }
 }
 
@@ -122,7 +143,8 @@ export function networkAdapter(config, options = {}) {
   const fetchImpl = adapters.fetchImpl || fetch;
   const publicBugFetch = adapters.publicBugFetch || fetchImpl;
   const discord = (path, body) => remote(discordOrigin + path, { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` }, body,
-    body === undefined ? "GET" : "POST", "Discord", fetchImpl);
+    body === undefined ? "GET" : "POST", "Discord", fetchImpl,
+    path === "/users/@me/channels" ? "open-dm" : /\/messages(?:\?|$)/.test(path) ? "send-message" : "discord-api");
   const github = (repo, path, token, body) => remote(`${githubOrigin}/repos/${repo}${path}`, {
     Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json",
     "X-GitHub-Api-Version": "2022-11-28",
@@ -151,11 +173,17 @@ export function networkAdapter(config, options = {}) {
 
   async function openDM(actor) {
     try {
-      return (await discord("/users/@me/channels", { recipient_id: actor })).id;
+      const channel = await discord("/users/@me/channels", { recipient_id: actor });
+      if (typeof channel?.id !== "string" || !/^[1-9]\d{16,19}$/.test(channel.id)) {
+        throw new RemoteError("failed", "Discord non ha restituito un canale DM valido.", 0,
+          { service: "Discord", httpStatus: 200, operation: "open-dm" });
+      }
+      return channel.id;
     } catch (error) {
       // Opening the same DM is idempotent on Discord.
-      if (error.kind === "uncertain") throw new RemoteError("retry", "Apertura DM da riprovare.");
-      throw error;
+      const details = { service: "Discord", httpStatus: error.httpStatus, discordCode: error.discordCode, operation: "open-dm" };
+      if (error.kind === "uncertain") throw new RemoteError("retry", "Apertura DM da riprovare.", error.delay, details);
+      throw new RemoteError(error.kind || "failed", error.message || "Apertura DM non riuscita.", error.delay, details);
     }
   }
 
@@ -168,11 +196,16 @@ export function networkAdapter(config, options = {}) {
       }
       return result.html_url;
     }
-    return sendDM(job.dest, job.submission, messageFor(job));
+    return sendDM(job.dest, job.submission, messageFor(job), `${job.kind}:${job.target}`);
   }
 
-  async function sendDM(dest, reference, content) {
-    const nonce = Buffer.from(reference.replaceAll("-", ""), "hex").toString("base64url");
+  async function sendDM(dest, reference, content, delivery = "direct") {
+    if (typeof dest !== "string" || !/^[1-9]\d{16,19}$/.test(dest) ||
+        typeof reference !== "string" || !reference || typeof delivery !== "string" || !delivery) {
+      throw new RemoteError("failed", "Destinazione o riferimento Discord non valido.", 0,
+        { service: "Discord", operation: "send-message" });
+    }
+    const nonce = discordNonce(reference, dest, delivery);
     const result = await discord(`/channels/${dest}/messages`, { ...content, allowed_mentions: allowedMentions, nonce, enforce_nonce: true });
     return result?.id;
   }
@@ -234,22 +267,74 @@ export function networkAdapter(config, options = {}) {
     },
     findDM: (dest, reference, created) => find({ dest, submission: reference, created, target: "dm" }),
     link: (channel, id) => `https://discord.com/channels/${config.ids.guild}/${channel}/${id}`,
-    async dispatch(release) {
-      await actions(workflow + "/dispatches", { ref: config.github.pagesRef, inputs: { revision: release.id } });
-    },
     async releaseStatus(release) {
-      const query = new URLSearchParams({ event: "workflow_dispatch", branch: config.github.pagesRef, per_page: "100" });
-      const { workflow_runs } = await actions(`${workflow}/runs?${query}`);
-      const matching = workflow_runs.find((item) => item.display_title === `Pages · ${release.id}`);
-      if (!matching) return null;
-      const { jobs } = await actions(`/actions/runs/${matching.id}/attempts/${matching.run_attempt}/jobs?per_page=100`);
+      const expectedName = `Pages · ${release.id} · ${release.digest}`;
+      let matching;
+      if (release.workflow_run_id) {
+        matching = await actions(`/actions/runs/${release.workflow_run_id}`);
+        if (matching.display_title !== expectedName || matching.event !== "workflow_dispatch" || matching.head_branch !== config.github.pagesRef) {
+          if (matching.status !== "completed") return { status: "running", runId: release.workflow_run_id,
+            attempt: Number.isSafeInteger(matching.run_attempt) ? matching.run_attempt : release.workflow_run_attempt };
+          return { status: "error", diagnostics: [{ stage: "verify-run", phase: "run-identity-mismatch" }], runUrl: runUrl(matching, config.github.pagesRepo) };
+        }
+      } else {
+        const query = new URLSearchParams({ event: "workflow_dispatch", branch: config.github.pagesRef, per_page: "100" });
+        const { workflow_runs } = await actions(`${workflow}/runs?${query}`);
+        const candidates = workflow_runs.filter((item) => item.display_title === expectedName && item.event === "workflow_dispatch" && item.head_branch === config.github.pagesRef);
+        if (!candidates.length) {
+          // Reconcile legacy releases already pending during upgrade, but never
+          // revive their old NAS download/report path or mark them Online.
+          const legacy = workflow_runs.filter((item) => item.display_title === `Pages · ${release.id}` &&
+            item.event === "workflow_dispatch" && item.head_branch === config.github.pagesRef);
+          if (legacy.length > 1) return { status: "error", diagnostics: [{ stage: "verify-run", phase: "ambiguous-legacy-run" }], runUrl: "" };
+          if (!legacy.length) return null;
+          const oldRun = legacy[0];
+          if (oldRun.status !== "completed") return { status: "running", runId: oldRun.id, attempt: oldRun.run_attempt };
+          return { status: "error", diagnostics: [{ stage: "verify-run", phase: "legacy-run-not-verifiable" }],
+            runUrl: runUrl(oldRun, config.github.pagesRepo), runId: oldRun.id, attempt: oldRun.run_attempt };
+        }
+        if (candidates.length !== 1) return { status: "error", diagnostics: [{ stage: "verify-run", phase: "ambiguous-run" }], runUrl: "" };
+        matching = candidates[0];
+      }
+      const runId = matching.id;
+      const attempt = matching.run_attempt;
+      const runUrlValue = runUrl(matching, config.github.pagesRepo);
+      if (!Number.isSafeInteger(runId) || runId < 1 || !Number.isSafeInteger(attempt) || attempt < 1) {
+        return { status: "error", diagnostics: [{ stage: "verify-run", phase: "run-metadata-invalid" }], runUrl: runUrlValue };
+      }
+      if (matching.status !== "completed") return { status: "running", runId, attempt };
+      const { jobs } = await actions(`/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100`);
       const packaging = jobs.find((job) => job.name === "package");
       const deployment = jobs.find((job) => job.name === "deploy");
-      if (matching.status !== "completed") return "running";
-      if (packaging?.conclusion !== "success" || deployment?.conclusion !== "success") return "error";
-      // Only the authenticated report endpoint can mark a revision Online,
-      // after checking the exact snapshot digest stored by the NAS.
-      return "unverified";
+      const diagnostics = [];
+      if (packaging?.conclusion !== "success") diagnostics.push(parseRunDiagnostic(packaging, "package"));
+      if (packaging?.conclusion === "success" && deployment?.conclusion !== "success") diagnostics.push(parseRunDiagnostic(deployment, "deploy"));
+      if (diagnostics.length || packaging?.conclusion !== "success" || deployment?.conclusion !== "success") {
+        return { status: "error", diagnostics, runUrl: runUrlValue, runId, attempt };
+      }
+      const verified = packaging.steps?.some((step) => step.name === "Download and verify private snapshot" && step.conclusion === "success");
+      if (!verified) return { status: "error", diagnostics: [{ stage: "package", phase: "digest-verification-missing" }], runUrl: runUrlValue, runId, attempt };
+      return { status: "online", runId, attempt, runUrl: runUrlValue, digest: release.digest };
+    },
+    async uploadSnapshot(release, archive) {
+      try {
+        return await uploadPagesSnapshot(config, release, archive, fetchImpl);
+      } catch (error) {
+        throw new RemoteError(error.retryable ? "retry" : "failed", error.message || "Upload snapshot Pages non riuscito.", 0,
+          { service: "PagesStorage" });
+      }
+    },
+    async expireSnapshot(release) {
+      try {
+        await deletePagesSnapshot(config, release.id, fetchImpl);
+      } catch (error) {
+        throw new RemoteError(error.retryable ? "retry" : "failed", error.message || "Rimozione ZIP Pages non riuscita.", 0,
+          { service: "PagesStorage" });
+      }
+    },
+    async dispatch(release) {
+      await actions(workflow + "/dispatches", { ref: config.github.pagesRef,
+        inputs: { revision: release.id, digest: release.digest } });
     },
   };
 }
@@ -261,6 +346,8 @@ export function simulation(db, hooks = {}) {
   let publicBugNumber = 0;
   let issueNumber = 0;
   return {
+    async uploadSnapshot(_release, _archive) {},
+    async expireSnapshot(_release) {},
     async destination(job) { return "finto-" + job.target; },
     async openDM(actor) {
       if (actor === "100000000000000005") throw new RemoteError("failed", "DM di prova bloccato.");

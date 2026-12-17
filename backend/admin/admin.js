@@ -70,9 +70,21 @@ function renderList() {
     control.dataset.draft = item.id;
     if (item.id === draft?.id) control.setAttribute("aria-current", "true");
     const detail = document.createElement("small");
+    const runFailure = /^RUN_FAILURE\|([a-z0-9 _;:-]{1,180})\|(https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/actions\/runs\/[1-9]\d*)$/.exec(item.note || "");
     detail.textContent = [item.status, item.live && item.status !== "Online" ? "Versione precedente online" : "",
-      formatted.format(item.updated), item.note].filter(Boolean).join(" · ");
+      formatted.format(item.updated), runFailure ? "Run Pages non riuscito" : item.note].filter(Boolean).join(" · ");
     control.append(detail);
+    if (runFailure) {
+      const run = document.createElement("small");
+      run.append(document.createTextNode(`Fase / esito: ${runFailure[1]} · `));
+      const link = document.createElement("a");
+      link.href = runFailure[2];
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = "Apri run GitHub";
+      run.append(link);
+      control.append(run);
+    }
     li.append(control);
     list.append(li);
   }
