@@ -19,6 +19,7 @@
       <span id="identity"></span>
       <a class="text-link" id="local-site" href="/local/site/" hidden>Vedi sito simulato</a>
       <button class="studio-button" id="access-open" type="button" hidden>Accessi Studio</button>
+      <button class="studio-button" id="gallery-open" type="button">Galleria</button>
       <button class="studio-button" id="announcements-open" type="button" hidden>Annunci</button>
       <button class="studio-button" id="logout" type="button">Esci</button>
       <button class="button primary publish-action" id="prepare" type="button" hidden>Pubblica…</button>
@@ -99,6 +100,24 @@
     </div>
   </main>
 
+  <dialog id="gallery-dialog" aria-labelledby="gallery-title">
+    <h2 id="gallery-title">Galleria</h2>
+    <p>I concept già presenti sul sito restano al loro posto. Usa «Screenshot di gioco» solo per immagini autentiche e approvate.</p>
+    <p id="gallery-status" role="status"></p>
+    <label>Aggiungi immagine <input id="gallery-upload" type="file" accept="image/jpeg,image/png,image/webp"></label>
+    <ol id="gallery-items"></ol>
+    <div class="studio-controls">
+      <button class="button primary" id="gallery-save" type="button">Salva bozza</button>
+      <button class="studio-button" id="gallery-prepare" type="button" hidden>Anteprima pubblicazione</button>
+    </div>
+    <section id="gallery-confirm" hidden>
+      <h3>Anteprima della Galleria</h3>
+      <div id="gallery-preview"></div>
+      <label><input id="gallery-approved" type="checkbox"> Confermo la pubblicazione delle immagini mostrate</label>
+      <button class="button primary" id="gallery-publish" type="button" disabled>Pubblica Galleria</button>
+    </section>
+    <form method="dialog"><button class="studio-button">Chiudi</button></form>
+  </dialog>
   <dialog id="access-dialog" aria-labelledby="access-title">
     <h2 id="access-title">Accessi Studio</h2>
     <p>Assegna il ruolo Editor. Il nome interno rimane nello Studio; la firma pubblica è facoltativa.</p>

@@ -196,7 +196,7 @@ function articlePage(template, article, media) {
   return $.html();
 }
 
-export async function makeSnapshot({ source, catalog, getMedia, privacy, local = false }) {
+export async function makeSnapshot({ source, catalog, gallery = [], getMedia, privacy, local = false }) {
   const files = Object.fromEntries(await Promise.all(publicFiles.map(async (path) =>
     [path, new Uint8Array(await readFile(new URL(path, siteRoot)))])));
   const articlePaths = [];
@@ -221,6 +221,16 @@ export async function makeSnapshot({ source, catalog, getMedia, privacy, local =
   }
 
   if (measures.size) files["assets/diario/misure.css"] = storySizeCss([...measures].sort());
+
+  const album = [];
+  for (const item of gallery) {
+    if (!refPattern.test(item.id)) throw new Error("ID immagine Galleria non valido.");
+    const { record, bytes } = await getMedia(item.id);
+    if (!record || !bytes?.length) throw new Error("Immagine Galleria non disponibile.");
+    const path = `assets/galleria/${item.id}.webp`;
+    files[path] = new Uint8Array(bytes);
+    album.push({ ...item, html: `<figure><a href="${path}"><img src="${path}" alt="${escape(item.alt)}" width="${record.width}" height="${record.height}" loading="lazy"></a><figcaption>${item.kind === "game" ? "Screenshot di gioco" : "Concept"}${item.caption ? " · " + escape(item.caption) : ""}</figcaption></figure>` });
+  }
 
   for (const [path, html] of source.templates) {
     const $ = load(path === "index.html" ? renderHome(html, source.templates.get("roadmap.html")) : html);
@@ -263,7 +273,23 @@ export async function makeSnapshot({ source, catalog, getMedia, privacy, local =
         <p>${escape(item.doc.summary)}</p></div>`);
     }
     if (path === "privacy.html" && privacy?.confirmed) {
-      $("[data-privacy-details]").text(`Titolare della vetrina: ${privacy.controller}. ${privacy.retentionNotice}`);
+      $("[data-privacy-controller]").text(privacy.controller);
+      if (Number.isInteger(privacy.retentionDays) && privacy.retentionDays >= 1 && privacy.retentionDays <= 365) {
+        $("[data-privacy-retention]").text(`Il NAS elimina gli invii senza consegne da gestire dopo ${privacy.retentionDays} giorni dalla ricezione. Quelli in corso o da verificare possono restare più a lungo. ${privacy.retentionNotice}`);
+      }
+      if (Number.isInteger(privacy.noticeRetentionDays) && privacy.noticeRetentionDays >= 1 && privacy.noticeRetentionDays <= 365) {
+        $("[data-privacy-notice-days]").text(`La soglia sul NAS per gli esiti conclusi e le iscrizioni inattive è di ${privacy.noticeRetentionDays} giorni.`);
+      }
+    }
+    if (path === "galleria.html") {
+      $("[data-gallery-concepts]").append(album.filter((item) => item.kind === "concept").map((item) => item.html).join(""));
+      const game = album.filter((item) => item.kind === "game");
+      if (game.length) $("[data-gallery-empty]").remove();
+      $("[data-gallery-game]").append(game.map((item) => item.html).join(""));
+    }
+    if (path === "mondo.html") {
+      const estuary = album.filter((item) => item.estuary);
+      if (estuary.length) $("[data-gallery-estuary]").append('<h3>Prova in gioco della foce</h3>' + estuary.map((item) => item.html).join(""));
     }
     files[path] = $.html();
   }

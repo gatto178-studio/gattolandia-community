@@ -28,7 +28,7 @@ for shot, count in (("isola", 64), ("mondo", 24)):
     PAGES.update(f"assets/atlante/{shot}-{frame:03}.webp" for frame in range(count))
 
 REVISION = r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}"
-GENERATED = re.compile(r"(diario/[a-z0-9]+(?:-[a-z0-9]+)*\.html|assets/diario/misure\.css|assets/diario/" + REVISION + r"\.webp)")
+GENERATED = re.compile(r"(diario/[a-z0-9]+(?:-[a-z0-9]+)*\.html|assets/diario/misure\.css|assets/(?:diario|galleria)/" + REVISION + r"\.webp)")
 CONTENT_TYPE = re.compile(r"[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+")
 
 

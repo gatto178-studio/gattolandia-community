@@ -311,3 +311,29 @@ separata dall’esito degli annunci agli iscritti.
 Il Dockerfile normalizza i permessi delle sorgenti nell’immagine e verifica in
 build la lettura di un file reso temporaneamente restrittivo, mantenendo il
 processo finale come utente `node`.
+
+
+## Studio: Galleria e aggiornamento alla versione 4
+
+Gli editor possono caricare WebP ricodificati dal servizio, scegliere la
+categoria, descrivere e ordinare le immagini nella scheda Galleria. La
+rimozione dalla bozza non elimina alcun file. L’owner salva, apre l’anteprima,
+conferma e controlla l’esito di Pages. Selezionare la foce soltanto per una
+prova in gioco approvata. I concept statici restano nella vetrina.
+
+Per aggiornare, attendere che non ci siano rilasci in corso ed eseguire un
+backup coerente del volume privato come nella procedura sopra. Installare prima
+il workflow Pages con l’allowlist estesa: continua ad accettare gli snapshot
+precedenti privi di immagini Galleria. Solo dopo aggiornare il backend. Al
+primo avvio la migrazione 004 copia i rilasci v3 con i relativi ID, versioni,
+cataloghi, digest, stati e riferimenti ai run. Le release Galleria non hanno
+un articolo associato. Per tornare al backend precedente occorre la copia
+v3 del database e dei file del volume. Conservare separatamente il backup
+più recente se nel frattempo sono state salvate bozze o pubblicati contenuti.
+Il ripristino del backend non effettua un deploy Pages.
+
+Avviare i rilasci dallo Studio. I nuovi job Pages rifiutano i rerun di uno
+stesso workflow per evitare di ripubblicare uno snapshot superato. Evitare
+dispatch manuali con UUID di vecchi snapshot. Il database ammette una sola
+pubblicazione pendente per volta e vincola la conferma all’ultimo catalogo
+online.

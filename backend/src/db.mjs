@@ -51,10 +51,11 @@ if (!isMainThread) {
   db.exec(workerData.local ? "PRAGMA journal_mode = DELETE" : "PRAGMA journal_mode = WAL");
   db.exec("PRAGMA synchronous = FULL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON");
   const latest = db.prepare("PRAGMA user_version").get().user_version;
-  if (latest > 3) throw new Error("Schema SQLite più recente del servizio.");
+  if (latest > 4) throw new Error("Schema SQLite più recente del servizio.");
   if (latest === 0) db.exec(readFileSync(new URL("./001-initial.sql", import.meta.url), "utf8"));
   if (latest < 2) db.exec(readFileSync(new URL("./002-community.sql", import.meta.url), "utf8"));
   if (latest < 3) db.exec(readFileSync(new URL("./003-pages-storage.sql", import.meta.url), "utf8"));
+  if (latest < 4) db.exec(readFileSync(new URL("./004-gallery.sql", import.meta.url), "utf8"));
   parentPort.on("message", ({ id, commands, transaction }) => {
     try {
       if (transaction) db.exec("BEGIN IMMEDIATE");

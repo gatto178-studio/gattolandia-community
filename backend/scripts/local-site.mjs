@@ -9,7 +9,7 @@ import { publicPath, type } from "../src/server.mjs";
 
 const output = resolve(process.env.GATTO_EXPORT || "data/export");
 const command = process.argv[2];
-const generated = /^(diario\/[a-z\d]+(?:-[a-z\d]+)*\.html|assets\/diario\/misure\.css|assets\/diario\/[a-f0-9-]{36}\.webp)$/;
+const generated = /^(diario\/[a-z\d]+(?:-[a-z\d]+)*\.html|assets\/diario\/misure\.css|assets\/(?:diario|galleria)\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.webp)$/;
 const isPublic = (path) => publicFiles.includes(path) || generated.test(path);
 
 async function extract(files) {

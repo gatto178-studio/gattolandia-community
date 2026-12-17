@@ -528,8 +528,7 @@ figcaption { color: var(--muted); font-size: .79rem; }
 .hero-island img { width: 100%; }
 /* The transparent concept layers share the horizon and the tower as anchors. */
 .hero-cutaway-art {
-  position: absolute;
-  inset: 0 0 auto;
+  position: relative;
   aspect-ratio: 5 / 4;
   pointer-events: none;
   isolation: isolate;
@@ -559,13 +558,13 @@ figcaption { color: var(--muted); font-size: .79rem; }
   /* At large raster sizes the outline reaches farther into the lower rock. */
   .hero-island [data-cutaway-cave] { transform: scaleY(1.051); }
 }
-.cutaway-surface { opacity: var(--surface-opacity, 0); }
+.cutaway-surface { opacity: var(--surface-opacity, 1); }
 .cutaway-cave { opacity: var(--cave-opacity, 0); }
 /* Reveal from the cave floor upward. The narrow blend avoids doubling the peaks and tower. */
 .hero-camera[data-cutaway^="blend-"] .hero-cutaway-art {
   --seam: calc(107% - var(--cave-opacity) * 114%);
-  --seam-start: calc(var(--seam) - 5%);
-  --seam-end: calc(var(--seam) + 5%);
+  --seam-start: calc(var(--seam) - 1%);
+  --seam-end: calc(var(--seam) + 1%);
 }
 .hero-camera[data-cutaway^="blend-"] .cutaway-surface {
   opacity: 1;
@@ -575,11 +574,7 @@ figcaption { color: var(--muted); font-size: .79rem; }
   opacity: 1;
   mask-image: linear-gradient(transparent var(--seam-start), #000 var(--seam-end));
 }
-.hero-camera[data-cutaway] [data-camera-image] { opacity: var(--frame-opacity, 0); }
-.hero-camera[data-cutaway="entry-1"] { --frame-opacity: .75; --surface-opacity: .25; }
-.hero-camera[data-cutaway="entry-2"] { --frame-opacity: .5; --surface-opacity: .5; }
-.hero-camera[data-cutaway="entry-3"] { --frame-opacity: .25; --surface-opacity: .75; }
-.hero-camera[data-cutaway="surface"] { --surface-opacity: 1; }
+.hero-camera[data-cutaway="cave"] { --surface-opacity: 0; }
 .hero-camera[data-cutaway="blend-1"] { --cave-opacity: 0.0833; }
 .hero-camera[data-cutaway="blend-2"] { --cave-opacity: 0.1667; }
 .hero-camera[data-cutaway="blend-3"] { --cave-opacity: 0.2500; }
@@ -658,7 +653,7 @@ figcaption { color: var(--muted); font-size: .79rem; }
 .stage-status { color: var(--muted); font-size: .84rem; }
 .stage-status:empty { display: none; }
 .stage { scroll-margin-block: 1rem; }
-.stage:focus { outline: 2px solid var(--ivory); outline-offset: .35rem; }
+.stage:focus { outline: 2px solid var(--ivory); outline-offset: .5rem; }
 .participation { border-top: 1px solid var(--line); background: linear-gradient(135deg, var(--surface), var(--deep)); }
 .participation-grid { margin-top: 1.65rem; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
 .participation-grid article { border-top: 1px solid var(--line); padding-block-start: 1rem; }
@@ -722,7 +717,7 @@ figcaption { color: var(--muted); font-size: .79rem; }
 .camera-ready .hero-scroll-hint { display: block; }
 .hero-scroll-hint::after { content: " ↓"; }
 .hero-sequence .down-link { inset-block-end: .1rem; }
-.world-story { grid-template-columns: minmax(0, 1fr); gap: 1.3rem; }
+.world-story { grid-template-columns: minmax(0, 1fr); gap: .85rem; }
 .world-story > .prose { padding-block-start: 0; }
 .world-story .world-camera { width: min(100%, 66rem, max(24rem, 104svh)); margin-inline: auto; }
 .world-story .editorial-image img { object-fit: contain; }
@@ -757,7 +752,7 @@ figcaption { color: var(--muted); font-size: .79rem; }
     padding-block: clamp(1rem, 3svh, 2rem) 2rem;
   }
   .hero-sequence .hero-island { width: min(100%, max(24rem, 103svh)); margin-inline: auto; }
-  .hero-sequence figcaption { margin-block-start: -1.15rem; }
+  .hero-sequence figcaption { margin-block-start: .25rem; }
 }
 @media (min-width: 64.01rem) and (min-height: 43rem) {
   .hero-sequence .hero-copy {
@@ -767,7 +762,7 @@ figcaption { color: var(--muted); font-size: .79rem; }
     min-block-size: min(calc((100cqw - var(--gap)) * .52), 82.4svh);
     padding-block-start: 0;
   }
-  .hero-camera.camera-ready { --camera-run: clamp(26rem, 42svh, 34rem); }
+  .hero-camera.camera-ready { --camera-run: clamp(23rem, 38svh, 31rem); }
 }
 @media (max-width: 52rem) {
   .site-nav > a { display: inline-flex; align-items: center; min-height: 2.75rem; }
@@ -788,3 +783,54 @@ figcaption { color: var(--muted); font-size: .79rem; }
   .hero-sequence h1 { font-size: clamp(3rem, 4.6vw, 4.35rem); max-width: 14ch; }
   .hero-sequence .hero-copy { min-block-size: min(calc((100cqw - var(--gap)) * .472), 82.4svh); }
 }
+
+
+.hero-island figcaption { margin-block-start: .25rem; }
+.hero-island figcaption a { display: inline-block; margin-block-start: .3rem; }
+.world-story .world-camera { margin-block-start: 0; }
+.world-camera figcaption { color: var(--ivory); }
+.stage-controls button:focus-visible { outline-offset: 3px; }
+.concept-gallery:empty { display: none; }
+
+@keyframes hero-surface-advance {
+  from { transform: scale(var(--hero-start-scale, .85)); }
+  to { transform: scale(1); }
+}
+.hero-camera.camera-ready .hero-cutaway-art {
+  animation: hero-surface-advance 1s linear both paused;
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero-camera.camera-ready .hero-cutaway-art {
+    --hero-start-scale: .94;
+    animation: hero-surface-advance 1s linear both paused !important;
+  }
+}
+.hero-camera.camera-ready:not(.camera-cave-unavailable) .hero-cave-fallback { display: none; }
+.hero-camera.camera-cave-unavailable .hero-scroll-hint { display: none; }
+
+.gallery-lightbox {
+  box-sizing: border-box;
+  width: min(94vw, 75rem);
+  max-height: 94dvh;
+  padding: clamp(.65rem, 2vw, 1.25rem);
+  overflow: auto;
+  background: var(--deep);
+  color: var(--ivory);
+  border: 1px solid var(--gold-line);
+  border-radius: .65rem;
+}
+.gallery-lightbox::backdrop { background: rgb(0 0 0 / .84); }
+.gallery-lightbox form { display: flex; justify-content: flex-end; }
+.gallery-lightbox button {
+  min-width: 44px;
+  min-height: 44px;
+  font-size: 1.5rem;
+  color: var(--ivory);
+  background: var(--surface);
+  border: 1px solid var(--gold-line);
+  cursor: pointer;
+}
+.gallery-lightbox figure { margin: .65rem 0 0; }
+.gallery-lightbox img { margin-inline: auto; max-width: 100%; max-height: 73dvh; object-fit: contain; }
+.gallery-lightbox figcaption { margin-top: .5rem; overflow-wrap: anywhere; }
+body:has(.gallery-lightbox[open]) { overflow: hidden; }

@@ -64,7 +64,7 @@ async function preparation(db, config, identity, draft) {
   const source = await readTemplates();
   const doc = JSON.parse(draft.doc);
   const errors = publicationErrors(doc, source.slots);
-  const previous = await db.get("SELECT id,catalog FROM releases WHERE status='online' ORDER BY created DESC LIMIT 1");
+  const previous = await db.get("SELECT id,catalog,gallery FROM releases WHERE status='online' ORDER BY created DESC LIMIT 1");
   const articles = previous ? JSON.parse(previous.catalog) : [];
   const existing = articles.find((item) => item.id === draft.id);
   if (existing && existing.doc.slug !== doc.slug) errors.push("Lo slug di un articolo online resta stabile.");
@@ -72,7 +72,7 @@ async function preparation(db, config, identity, draft) {
   const token = sign(config.secret, JSON.stringify([
     identity.csrf, draft.id, draft.version, draft.doc, source.slots.map(({ key }) => key), previous?.id || "",
   ]));
-  return { source, doc, errors, articles, token, previous: previous?.id || "", date: existing?.date || Date.now() };
+  return { source, doc, errors, articles, gallery: JSON.parse(previous?.gallery || "[]"), token, previous: previous?.id || "", date: existing?.date || Date.now() };
 }
 
 function status(row) {
@@ -80,6 +80,57 @@ function status(row) {
   if (row.release_status === "error" && row.release_version === row.version) return "Errore";
   if (row.release_status === "online" && row.release_version === row.version) return "Online";
   return "Bozza";
+}
+
+function checkPublishing(config) {
+  if (!config.publish || !config.pagesReady) throw new HttpError(503, config.publicationError || "Pubblicazione non configurata.");
+}
+
+async function validateGallery(db, items) {
+  if (!Array.isArray(items) || items.length > 30) throw new HttpError(400, "Sono ammesse al massimo 30 immagini.");
+  const found = new Set();
+  const result = [];
+  for (const item of items) {
+    if (!item || typeof item.id !== "string" || invalidId(item.id) || found.has(item.id) ||
+        !["concept", "game"].includes(item.kind) || typeof item.alt !== "string" ||
+        !item.alt.trim() || item.alt.length > 180 || typeof item.caption !== "string" ||
+        item.caption.length > 300 || (item.estuary !== false && !(item.estuary === true && item.kind === "game")) ||
+        !await db.get("SELECT id FROM media WHERE id=?", item.id)) {
+      throw new HttpError(400, "Immagine, tipo o descrizione della Galleria non valida.");
+    }
+    found.add(item.id);
+    result.push({ id: item.id, kind: item.kind, alt: item.alt.trim(), caption: item.caption.trim(), estuary: item.estuary });
+  }
+  return result;
+}
+
+async function enqueueSnapshot(config, db, { kind, draft, source, catalog, gallery, previous }) {
+  if (await db.get("SELECT id FROM releases WHERE status='pending'")) throw new HttpError(409, "Un deploy è già in corso.");
+  const id = randomUUID();
+  const { archive, digest } = await makeSnapshot({ source, catalog, gallery, privacy: config.privacy,
+    local: config.local, getMedia: async (id) => ({
+      record: await db.get("SELECT * FROM media WHERE id=?", id), bytes: await readFile(webpFile(config, id)),
+    }),
+  });
+  const path = snapshotFile(config, id);
+  await writeFile(path, archive, { flag: "wx", mode: 0o600 });
+  const now = Date.now();
+  const isArticle = kind === "article";
+  const table = isArticle ? "drafts" : "gallery_draft";
+  let result;
+  try {
+    result = await db.run(`INSERT OR IGNORE INTO releases
+      (id,kind,article,version,status,phase,catalog,gallery,digest,created,updated,next)
+      SELECT ?,?,?,version,'pending','queued',?,?,?,?,?,? FROM ${table}
+      WHERE id=? AND version=? AND COALESCE((
+        SELECT id FROM releases WHERE status='online' ORDER BY created DESC LIMIT 1
+      ),'')=?`, id, kind, isArticle ? draft.id : null, JSON.stringify(catalog), JSON.stringify(gallery),
+      digest, now, now, now, draft.id, draft.version, previous);
+  } finally {
+    if (!result?.changes) await unlink(path);
+  }
+  if (!result.changes) throw new HttpError(409, "Lo stato è cambiato mentre generavo lo snapshot. Riprova.");
+  return id;
 }
 
 export async function mountStudio(app, config, db, auth) {
@@ -203,31 +254,51 @@ export async function mountStudio(app, config, db, auth) {
     }
     if (prepared.errors.length) throw new HttpError(422, prepared.errors.join(" "));
     if (await db.get("SELECT id FROM releases WHERE status='pending'")) throw new HttpError(409, "Un deploy è già in corso.");
-    const id = randomUUID();
     const catalog = [
       { id: draft.id, version: draft.version, doc: prepared.doc, date: prepared.date, testOnly: config.local },
       ...prepared.articles.filter((item) => item.id !== draft.id),
     ];
-    const { archive, digest } = await makeSnapshot({ source: prepared.source, catalog, privacy: config.privacy,
-      local: config.local, getMedia: async (id) => ({
-        record: await db.get("SELECT * FROM media WHERE id=?", id), bytes: await readFile(webpFile(config, id)),
-      }),
-    });
-    const path = snapshotFile(config, id);
-    await writeFile(path, archive, { flag: "wx", mode: 0o600 });
-    const now = Date.now();
-    let result;
-    try {
-      result = await db.run(`INSERT OR IGNORE INTO releases
-        (id,article,version,status,phase,catalog,digest,created,updated,next)
-        SELECT ?,id,version,'pending','queued',?,?,?,?,? FROM drafts
-        WHERE id=? AND version=? AND COALESCE((
-          SELECT id FROM releases WHERE status='online' ORDER BY created DESC LIMIT 1
-        ),'')=?`, id, JSON.stringify(catalog), digest, now, now, now, draft.id, draft.version, prepared.previous);
-    } finally {
-      if (!result?.changes) await unlink(path);
+    const id = await enqueueSnapshot(config, db, { kind: "article", draft, catalog,
+      gallery: prepared.gallery, source: prepared.source, previous: prepared.previous });
+    res.status(202).json({ id, status: "In pubblicazione", simulated: config.local });
+  });
+
+  async function galleryState() {
+    const draft = await db.get("SELECT * FROM gallery_draft WHERE id=1");
+    const previous = await db.get("SELECT id,catalog FROM releases WHERE status='online' ORDER BY created DESC LIMIT 1");
+    return { draft, previous };
+  }
+  const galleryToken = (identity, draft, previous) => sign(config.secret,
+    JSON.stringify(["gallery", identity.csrf, draft.version, draft.doc, previous?.id || ""]));
+  api.get("/gallery", async (_req, res) => {
+    const { draft } = await galleryState();
+    const release = await db.get("SELECT status,version,note FROM releases WHERE kind='gallery' ORDER BY created DESC LIMIT 1");
+    res.json({ version: draft.version, items: JSON.parse(draft.doc), release });
+  });
+  api.put("/gallery", async (req, res) => {
+    const { version, items } = req.body ?? {};
+    if (!Number.isSafeInteger(version) || version < 1) throw new HttpError(400, "Versione Galleria non valida.");
+    const gallery = await validateGallery(db, items);
+    const saved = await db.run("UPDATE gallery_draft SET doc=?,version=version+1 WHERE id=1 AND version=?", JSON.stringify(gallery), version ?? null);
+    if (!saved.changes) throw new HttpError(409, "La bozza Galleria è cambiata. Riaprila prima di salvare.");
+    res.json({ items: gallery, version: version + 1 });
+  });
+  api.post("/gallery/prepare", auth.owner, async (req, res) => {
+    checkPublishing(config);
+    const { draft, previous } = await galleryState();
+    const items = await validateGallery(db, JSON.parse(draft.doc));
+    res.json({ items, version: draft.version, token: galleryToken(req.identity, draft, previous) });
+  });
+  api.post("/gallery/publish", auth.owner, async (req, res) => {
+    checkPublishing(config);
+    if (req.body?.confirm !== true) throw new HttpError(400, "Conferma esplicitamente la pubblicazione.");
+    const { draft, previous } = await galleryState();
+    if (req.body.version !== draft.version || !equal(req.body.token, galleryToken(req.identity, draft, previous))) {
+      throw new HttpError(409, "Bozza o versione online cambiata. Genera un’altra anteprima.");
     }
-    if (!result.changes) throw new HttpError(409, "Lo stato è cambiato mentre generavo lo snapshot. Riprova.");
+    const gallery = await validateGallery(db, JSON.parse(draft.doc));
+    const id = await enqueueSnapshot(config, db, { kind: "gallery", draft, gallery, source: await readTemplates(),
+      catalog: JSON.parse(previous?.catalog || "[]"), previous: previous?.id || "" });
     res.status(202).json({ id, status: "In pubblicazione", simulated: config.local });
   });
 

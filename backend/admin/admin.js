@@ -1,3 +1,4 @@
+import { mountGallery } from "/studio/gallery.js";
 import { responseData } from "/studio/response.mjs";
 
 const get = (selector) => document.querySelector(selector);
@@ -449,6 +450,7 @@ async function initialize() {
   get("#identity").textContent = (identity.local ? "Simulazione · " : "Discord · ") + (identity.role === "owner" ? "Owner" : "Editor");
   get("#prepare").hidden = identity.role !== "owner" || !identity.publishing;
   get("#prepare").disabled = !draft;
+  mountGallery({ studio, identity });
   announce("Sessione attiva.");
   if (identity.role === "owner") {
     const { mountOwnerPanels } = await import("/studio/owner.js");

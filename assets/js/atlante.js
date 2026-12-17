@@ -8,10 +8,6 @@ const cameras = [...document.querySelectorAll("[data-camera]")].map((section) =>
   const decoded = new Map();
   const unavailable = new Set();
   const loading = new Map();
-  const cutaway = [...section.querySelectorAll(".hero-cutaway-art img")];
-  let cutawayReady = false;
-  let cutawayStarted = false;
-  let cutawayArmed = false;
   let desired = first;
   let visible = first;
   let direction = reverse ? -1 : 1;
@@ -22,30 +18,6 @@ const cameras = [...document.querySelectorAll("[data-camera]")].map((section) =>
 
   function frameURL(index) {
     return poster.replace(/-\d{3}\.webp$/, "-" + String(index).padStart(3, "0") + ".webp");
-  }
-
-  function updateHeroCutaway(index) {
-    if (!cutawayArmed) return;
-    if (index < 12) delete section.dataset.cutaway;
-    else if (index < 15) section.dataset.cutaway = "entry-" + (index - 11);
-    else if (index < 32) section.dataset.cutaway = "surface";
-    else if (index < 43) section.dataset.cutaway = "blend-" + (index - 31);
-    else section.dataset.cutaway = "cave";
-  }
-
-  function loadCutaway() {
-    cutawayStarted = true;
-    Promise.all(cutaway.map(async (layer) => {
-      layer.sizes = "(max-width: 688px) 80vw, 52vw";
-      layer.srcset = layer.dataset.small + " 800w, " + layer.dataset.src + " " + layer.getAttribute("width") + "w";
-      layer.src = layer.dataset.src;
-      await layer.decode();
-    })).then(() => {
-      cutawayReady = true;
-      // The first scroll gesture may skip past the surface. Arm while
-      // still at the start, but never replace a frame mid-section on load.
-      if (Number(section.dataset.requested) < 12) cutawayArmed = true;
-    }).catch(() => { /* Retain the loaded surface frames. */ });
   }
 
   function show(index, url) {
@@ -91,14 +63,13 @@ const cameras = [...document.querySelectorAll("[data-camera]")].map((section) =>
   }
 
   function schedule() {
-    if (cutaway.length && cutawayArmed && desired >= 15) return;
     if (desired === first) show(first, poster);
     else if (decoded.has(desired)) show(desired, decoded.get(desired).src);
 
     const wanted = [];
     for (let offset = 0; offset <= 4; offset += 1) {
       const index = desired + direction * offset;
-      if (index >= 0 && index <= last && (!cutaway.length || index < (cutawayArmed ? 15 : 12))) wanted.push(index);
+      if (index >= 0 && index <= last) wanted.push(index);
     }
     const nearby = new Set(wanted);
     for (const [index, frame] of loading) {
@@ -125,17 +96,60 @@ const cameras = [...document.querySelectorAll("[data-camera]")].map((section) =>
     if (distance <= 0 || bounds.bottom < 0 || bounds.top >= innerHeight) return;
     const progress = (top - bounds.top) / distance;
     const index = Math.max(0, Math.min(last, Math.round(progress * last)));
-    if (cutaway.length && !cutawayStarted) loadCutaway();
-    if (cutawayReady && index < 12) cutawayArmed = true;
-    const target = cutaway.length && !cutawayArmed ? Math.min(index, 11) : index;
-    const next = reverse ? last - target : target;
+    const next = reverse ? last - index : index;
     if (next !== desired) direction = Math.sign(next - desired);
     desired = next;
     section.dataset.requested = String(reverse ? last - index : index);
-    updateHeroCutaway(desired);
     schedule();
   };
 });
+
+const hero = document.querySelector("[data-hero-camera]");
+if (hero) {
+  const view = hero.querySelector("[data-camera-view]");
+  const cave = hero.querySelector("[data-cutaway-cave]");
+  const art = hero.querySelector(".hero-cutaway-art");
+  let started = false;
+  let ready = false;
+  let revealStart = .47;
+
+  hero.classList.add("camera-ready");
+  const motion = () => art.getAnimations?.().find((animation) => animation.animationName === "hero-surface-advance");
+  if (!motion()) hero.classList.remove("camera-ready");
+
+  cameras.push(() => {
+    const animation = motion();
+    if (!animation) return;
+    const bounds = hero.getBoundingClientRect();
+    const distance = bounds.height - view.offsetHeight;
+    if (distance <= 0 || bounds.bottom < 0 || bounds.top >= innerHeight) return;
+    const top = Number.parseFloat(getComputedStyle(view).top) || 0;
+    const progress = Math.max(0, Math.min(1, (top - bounds.top) / distance));
+    animation.currentTime = Math.min(1, progress / .47) * 1000;
+
+    if (!started) {
+      started = true;
+      cave.sizes = "(max-width: 688px) 85vw, 55vw";
+      cave.srcset = cave.dataset.small + " 800w, " + cave.dataset.src + " 1402w";
+      cave.src = cave.dataset.src;
+      const available = () => {
+        const current = hero.getBoundingClientRect();
+        // Keep the frame still at decode time. A delayed image reveals from
+        // the next available part of the scroll, or on the return journey.
+        revealStart = Math.max(.47, Math.min(1, (top - current.top) / distance));
+        ready = true;
+        hero.classList.remove("camera-cave-unavailable");
+      };
+      cave.decode().then(available, () => hero.classList.add("camera-cave-unavailable"));
+    }
+
+    if (!ready) return;
+    const index = Math.floor((progress - revealStart) * 55);
+    if (progress <= .47) revealStart = .47;
+    if (index <= 0) delete hero.dataset.cutaway;
+    else hero.dataset.cutaway = index >= 12 ? "cave" : "blend-" + index;
+  });
+}
 
 if (cameras.length) {
   let scheduled = false;

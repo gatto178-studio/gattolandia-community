@@ -24,7 +24,7 @@ function field(value, min, max, label) {
   return normalized;
 }
 
-const interestChoices = new Set(["Sviluppo Minecraft", "Sviluppo web", "Costruzioni", "Grafica", "Test", "Documentazione", "Altro"]);
+const interestChoices = new Set(["Sviluppo Minecraft", "Plugin e datapack", "Generazione del mondo", "Resource pack", "Sviluppo web", "Costruzioni", "Grafica", "Test", "Documentazione", "Altro"]);
 const agentChoices = new Set(["Codex (ChatGPT / OpenAI)", "Claude Code (Anthropic)", "Antigravity (Google / Gemini)", "Qwen", "DeepSeek", "Altro"]);
 
 function choice(value, other, options, label) {

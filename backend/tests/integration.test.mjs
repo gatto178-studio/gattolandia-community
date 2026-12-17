@@ -1,3 +1,6 @@
+import { DatabaseSync } from "node:sqlite";
+import { readFile } from "node:fs/promises";
+import { openDatabase } from "../src/db.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
@@ -86,6 +89,56 @@ test("config storage Pages incompleta lascia avviare API e blocca solo la pubbli
     for (const [key, value] of Object.entries(previous)) {
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
     }
+  }
+});
+
+test("migrazione v3 mantiene rilasci e riferimenti", async () => {
+  const dir = await mkdtemp(join(work, "gallery-v3-"));
+  const file = join(dir, "migration.sqlite");
+  const legacy = new DatabaseSync(file);
+  for (const migration of ["001-initial", "002-community", "003-pages-storage"]) {
+    legacy.exec(await readFile(new URL(`../src/${migration}.sql`, import.meta.url), "utf8"));
+  }
+  legacy.exec(`INSERT INTO drafts VALUES('article',7,'{}',1);
+    INSERT INTO releases(id,article,version,status,phase,catalog,digest,created,updated,next,workflow_run_id)
+    VALUES('existing','article',7,'online','done','[]','fixture',1,1,1,123)`);
+  legacy.close();
+  const db = await openDatabase(file, true);
+  try {
+    assert.equal((await db.get("PRAGMA user_version")).user_version, 4);
+    assert.deepEqual(await db.get("SELECT article,kind,version,gallery,workflow_run_id FROM releases WHERE id='existing'"),
+      { article: "article", kind: "article", version: 7, gallery: "[]", workflow_run_id: 123 });
+    assert.deepEqual(await db.all("PRAGMA foreign_key_check"), []);
+  } finally { await db.close(); }
+});
+
+test("Galleria su database nuovo senza articolo", async () => {
+  const data = await mkdtemp(join(work, "gallery-empty-"));
+  const service = await start(localConfig({ data, tick: 40 }));
+  try {
+    const owner = api(service, await login(service, "owner"));
+    const prepared = (await owner("/api/studio/gallery/prepare", { method: "POST" })).value;
+    const sent = await owner("/api/studio/gallery/publish", { method: "POST", data: { ...prepared, confirm: true } });
+    assert.equal(sent.status, 202, JSON.stringify(sent.value));
+    await eventually(async () => (await service.db.get("SELECT status FROM releases WHERE id=?", sent.value.id))?.status === "online", "Galleria senza Diario");
+    assert.deepEqual(await service.db.get("SELECT kind,article,catalog FROM releases WHERE id=?", sent.value.id),
+      { kind: "gallery", article: null, catalog: "[]" });
+    assert.equal((await service.db.get("SELECT COUNT(*) AS n FROM drafts")).n, 0);
+  } finally { await service.stop(); }
+});
+
+test("i limiti locali ignorano IP inoltrati tranne con tunnel esplicitamente fidato", async () => {
+  for (const trustTunnel of [false, true]) {
+    const data = await mkdtemp(join(work, "proxy-"));
+    const service = await start(localConfig({ data, trustTunnel }));
+    try {
+      const challenge = (ip) => api(service)("/api/forms/bug", { headers: {
+        "CF-Connecting-IP": ip, "X-Forwarded-For": "203.0.113.250",
+      } });
+      for (let i = 0; i < 20; i++) assert.equal((await challenge(trustTunnel ? "192.0.2.1" : `192.0.2.${i + 1}`)).status, 200);
+      assert.equal((await challenge(trustTunnel ? "192.0.2.1" : "192.0.2.101")).status, 429);
+      assert.equal((await challenge("192.0.2.102")).status, trustTunnel ? 200 : 429);
+    } finally { await service.stop(); }
   }
 });
 
@@ -361,6 +414,39 @@ test("NAS locale e snapshot statici", async (t) => {
     for (const slug of ["fixture-immaginaria", "seconda-fixture"]) {
       assert.ok(sitemap.includes(`https://gattolandia.gattogamer178.it/diario/${slug}.html`));
     }
+  });
+  await t.test("Galleria preserva il Diario e ruoli, CSRF e conferma proteggono il rilascio", async () => {
+    failRelease = false;
+    const path = "/api/studio/gallery";
+    const state = (await owner(path)).value;
+    const item = { id: cover.id, kind: "game", caption: "Fixture di gioco", alt: "Fixture immagine", estuary: true };
+    assert.equal((await api(service)(path)).status, 401);
+    assert.equal((await owner(path, { method: "PUT", data: { version: state.version, items: [{ ...item, id: randomUUID() }] } })).status, 400);
+    assert.equal((await owner(path, { method: "PUT", data: { version: state.version, items: [item] }, headers: { "X-CSRF-Token": "invalid" } })).status, 403);
+    assert.equal((await owner(path, { method: "PUT", data: { version: state.version, items: [item] } })).status, 200);
+    const editorGallery = api(service, await login(service, "editor"));
+    assert.equal((await editorGallery(path + "/prepare", { method: "POST" })).status, 403);
+    assert.equal((await editorGallery(path + "/publish", { method: "POST", data: { confirm: true } })).status, 403);
+    const prepared = (await owner(path + "/prepare", { method: "POST" })).value;
+    assert.equal((await owner(path + "/publish", { method: "POST", data: prepared })).status, 400);
+    const response = await owner(path + "/publish", { method: "POST", data: { ...prepared, confirm: true } });
+    assert.equal(response.status, 202, JSON.stringify(response.value));
+    assert.equal((await owner(path + "/publish", { method: "POST", data: { ...prepared, confirm: true } })).status, 409);
+    await eventually(async () => (await service.db.get("SELECT status FROM releases WHERE id=?", response.value.id)).status === "online", "Galleria online simulata");
+    const exported = unzipSync((await api(service)("/local/export.zip")).value);
+    assert.ok(exported["diario/fixture-immaginaria.html"]);
+    assert.ok(exported[`assets/galleria/${cover.id}.webp`]);
+    assert.match(Buffer.from(exported["mondo.html"]).toString(), /Prova in gioco della foce/);
+    const articlePath = "/api/studio/drafts/" + draft.id;
+    const next = (await owner(articlePath + "/prepare", { method: "POST" })).value;
+    const renewed = await owner(articlePath + "/publish", { method: "POST", data: { ...next, confirm: true } });
+    assert.equal(renewed.status, 202);
+    await eventually(async () => (await service.db.get("SELECT status FROM releases WHERE id=?", renewed.value.id)).status === "online", "Diario dopo Galleria");
+    const galleryArchive = (await api(service)("/local/export.zip")).value;
+    await writeFile(join(work, "snapshot-gallery-fixture.zip"), galleryArchive);
+    const published = unzipSync(galleryArchive);
+    assert.ok(published[`assets/galleria/${cover.id}.webp`]);
+    assert.match(Buffer.from(published["galleria.html"]).toString(), /Fixture di gioco/);
   });
 });
 

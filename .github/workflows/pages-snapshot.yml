@@ -19,6 +19,7 @@ concurrency:
 
 jobs:
   package:
+    if: github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 8
     permissions:
@@ -54,6 +55,7 @@ jobs:
           include-hidden-files: true
 
   deploy:
+    if: github.run_attempt == 1
     needs: package
     runs-on: ubuntu-latest
     timeout-minutes: 12

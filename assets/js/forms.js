@@ -124,7 +124,7 @@ function enableForm(form, simulated) {
           throw new Error("Non abbiamo potuto confermare il salvataggio. Riprova con gli stessi dati.");
         }
         status.textContent = (simulated ? "Richiesta di prova ricevuta. " : "Richiesta ricevuta e salvata. ") +
-          "La consegna ai destinatari è separata. Riferimento " + response.reference;
+          "L’invio ai destinatari è in coda e la consegna non è ancora confermata. Riferimento " + response.reference;
       }
       if (Object.entries(fields).every(([name, value]) => typeof value === "boolean"
         ? form.elements[name].checked === value : form.elements[name].value === value)) form.reset();

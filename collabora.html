@@ -62,20 +62,24 @@
       <div class="shell">
         <p class="eyebrow">La community</p>
         <h1>Collabora</h1>
-        <p class="lead">Stiamo preparando il Survival e la vetrina. Puoi dare una mano con prove, costruzioni, guide o codice. La collaborazione è volontaria e non retribuita.</p>
+        <p class="lead">Il team sviluppa il Survival Minecraft di Gattolandia: plugin, datapack, generazione del mondo, costruzioni, resource pack e test in gioco. La collaborazione è volontaria e non retribuita.</p>
       </div>
     </header>
     <div class="shell page-body">
       <section class="prose collaboration-intro" aria-labelledby="candidature-titolo">
-        <h2 id="candidature-titolo">Candidati al team</h2>
+        <h2 id="candidature-titolo">Candidati al team di Gattolandia</h2>
         <p data-flow-status="application" role="status">Il modulo candidature è al momento indisponibile. Per domande sul team, contatta <a href="https://discord.com/users/855094337985314817">gatto_gamer178 su Discord</a>.</p>
         <a class="button primary" data-form-entry="application" href="#candidatura" hidden>Candidati</a>
-        <p>Il playtest è un percorso distinto e avverrà su invito, se approvato. Per le notizie c’è la pagina <a href="segui.html">Aggiornamenti</a>.</p>
+        <p>Leggiamo la richiesta e, se serve, ti ricontattiamo su Discord. Candidarsi al team non dà accesso al playtest. L’eventuale accesso alla repository viene deciso separatamente. Per le notizie c’è la pagina <a href="segui.html">Aggiornamenti</a>.</p>
       </section>
-      <!-- Aggiornare qui soltanto i lavori aperti e confermati. -->
       <section class="prose content-rule" id="lavori">
-        <h2>Ci serve adesso</h2>
-        <p>Se trovi un problema nella vetrina, puoi riprodurlo e <a href="#bug-vetrina">segnalarlo con i passaggi</a>. Per conoscere le verifiche di gioco in corso, consulta <a href="roadmap.html#focus">l’ultimo aggiornamento</a>.</p>
+        <h2>Esempi di contributo</h2>
+        <ul>
+          <li>Con le basi dei datapack, prepara una prova ripetibile e consegna comandi, passaggi e risultato.</li>
+          <li>Su un prototipo autorizzato, valuta se le rive sono leggibili in gioco e annota i punti che creano difficoltà.</li>
+          <li>Se conosci i blocchi di Minecraft, proponi una palette con schermata della tua prova e note sulle scelte.</li>
+        </ul>
+        <p>Per un problema del sito usa <a href="#bug-vetrina">Segnala un bug della vetrina</a>.</p>
       </section>
       <div class="split content-rule">
         <section class="prose">
@@ -89,12 +93,10 @@
         </section>
         <section class="prose">
           <h2>Competenze che ci servono nel tempo</h2>
-          <p>Puoi riprodurre un bug della vetrina, migliorare una guida o partecipare a un test quando autorizzato.</p>
           <dl class="skills-list">
-            <dt>Java, plugin e datapack</dt><dd>Verificare una ricetta o preparare una prova ripetibile di una meccanica.</dd>
-            <dt>Web e strumenti Discord</dt><dd>Correggere un dettaglio responsive o migliorare il messaggio di errore di un bot.</dd>
-            <dt>Costruzioni, texture e resource pack</dt><dd>Provare una palette di blocchi o documentare come si legge una texture in gioco.</dd>
-            <dt>Grafica, test e guide</dt><dd>Riprodurre un problema da tastiera o chiarire un passaggio di una guida.</dd>
+            <dt>Plugin, datapack e generazione</dt><dd>Provare una meccanica o descrivere un problema del terreno.</dd>
+            <dt>Costruzioni e resource pack</dt><dd>Documentare la leggibilità dei blocchi e delle texture in gioco.</dd>
+            <dt>Test e guide</dt><dd>Descrivere un problema di gioco con passaggi ripetibili.</dd>
           </dl>
           <p>Minecraft è utile per i test in gioco. Per grafica, accessibilità e documentazione puoi contribuire anche senza averlo.</p>
         </section>
@@ -110,11 +112,12 @@
               <label>Nome utente Discord <input name="discord" required maxlength="32" minlength="2" placeholder="senza @"></label>
               <label>Nome utente GitHub <input name="github" required maxlength="39"></label>
               <label class="check"><input name="age" type="checkbox" required> Ho almeno 14 anni</label>
-              <label>Ruolo di interesse <select name="interest" data-other="interestOther" required><option value="">Scegli…</option><option>Sviluppo Minecraft</option><option>Sviluppo web</option><option>Costruzioni</option><option>Grafica</option><option>Test</option><option>Documentazione</option><option>Altro</option></select></label>
+              <label>Ruolo di interesse <select name="interest" data-other="interestOther" required><option value="">Scegli…</option><option>Sviluppo Minecraft</option><option>Plugin e datapack</option><option>Generazione del mondo</option><option>Resource pack</option><option>Costruzioni</option><option>Grafica</option><option>Test</option><option>Documentazione</option><option>Altro</option></select></label>
               <label hidden>Specifica ruolo di interesse <input name="interestOther" maxlength="55" minlength="2"></label>
               <label>Agente AI <select name="agent" data-other="agentOther" required><option value="">Scegli…</option><option>Codex (ChatGPT / OpenAI)</option><option>Claude Code (Anthropic)</option><option>Antigravity (Google / Gemini)</option><option>Qwen</option><option>DeepSeek</option><option>Altro</option></select></label>
               <label hidden>Specifica agente ai <input name="agentOther" maxlength="55" minlength="2"></label>
-              <label>Breve motivazione <textarea name="motivation" rows="4" required minlength="15" maxlength="750"></textarea></label>
+              <label>Breve motivazione (15–750 caratteri) <textarea aria-describedby="motivazione-esempio" name="motivation" rows="4" required minlength="15" maxlength="750"></textarea></label>
+              <p id="motivazione-esempio">Esempio: so creare datapack e vorrei preparare una prova ripetibile per verificare una ricetta.</p>
               <label class="form-trap" aria-hidden="true">Sito web <input name="website" tabindex="-1" autocomplete="off"></label>
               <button type="submit" class="button primary">Invia candidatura</button>
             </fieldset>
@@ -126,7 +129,7 @@
           <h2>Suggerimenti</h2>
           <p data-flow-status="suggestion" role="status">Il modulo suggerimenti è al momento indisponibile. Per domande sul progetto puoi usare i contatti qui sotto.</p>
           <template data-form-template="suggestion">
-          <p>Il suggerimento e l’eventuale nickname possono essere inoltrati a un canale Discord dedicato e a una issue della repository privata. Evita dati personali nel testo. <a href="privacy.html#candidature">Prima di inviare, leggi come trattiamo i dati</a>.</p>
+          <p>Il suggerimento e l’eventuale nickname possono essere inoltrati a un canale Discord dedicato e a una issue della repository privata. Evita dati personali nel testo. <a href="privacy.html#suggerimenti">Prima di inviare, leggi come trattiamo i dati</a>.</p>
           <form class="community-form" data-form="suggestion">
             <fieldset disabled>
               <legend class="sr-only">Dati del suggerimento</legend>
@@ -161,6 +164,7 @@
               <p><strong>Il testo ammissibile viene inviato direttamente come issue pubblica; il sito non conserva la segnalazione sul NAS.</strong> Se la risposta non conferma l’esito, il modulo non ritenta e ti invita a controllare le issue prima di inviarla di nuovo. Evita nomi, recapiti, token, menzioni e dati personali. <a href="privacy.html#bug">Come trattiamo le segnalazioni</a>.</p>
               <label class="check"><input name="publicAcknowledged" type="checkbox" required> Ho letto l’avviso sulla pubblicazione.</label>
               <label class="form-trap" aria-hidden="true">Sito web <input name="website" tabindex="-1" autocomplete="off"></label>
+              <p><strong>Verrà pubblicata su GitHub.</strong> Non inserire dati personali.</p>
               <button type="submit" class="button primary">Invia segnalazione</button>
             </fieldset>
             <p class="form-status" role="status"></p>
