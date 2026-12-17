@@ -546,7 +546,19 @@ figcaption { color: var(--muted); font-size: .79rem; }
   filter: none;
 }
 .hero-island [data-cutaway-surface] { width: 77%; inset: .5% auto auto 11.5%; }
-.hero-island [data-cutaway-cave] { width: 88%; inset: 4.5% auto auto 6%; }
+/* Register the opaque extents of the approved WebP layers, not their canvases.
+   The cave is shorter in the source; compensate around its top edge so the
+   peaks, lake band and base keep a common screen-space frame. */
+.hero-island [data-cutaway-cave] {
+  width: 85.15%;
+  inset: 4.35% auto auto 7.46%;
+  transform-origin: top center;
+  transform: scaleY(1.083);
+}
+@media (min-width: 120rem) {
+  /* At large raster sizes the outline reaches farther into the lower rock. */
+  .hero-island [data-cutaway-cave] { transform: scaleY(1.051); }
+}
 .cutaway-surface { opacity: var(--surface-opacity, 0); }
 .cutaway-cave { opacity: var(--cave-opacity, 0); }
 /* Reveal from the cave floor upward. The narrow blend avoids doubling the peaks and tower. */
@@ -692,7 +704,7 @@ figcaption { color: var(--muted); font-size: .79rem; }
 .route-map[data-map-point="3"] { --map-x: -27.5%; --map-y: -5.54%; }
 .route-map[data-map-point="4"] { --map-x: -55%; --map-y: -27.5%; }
 .route-map[data-map-point="5"] { --map-x: -55%; --map-y: 0%; }
-@media (prefers-reduced-motion: reduce) { .map-surface { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .map-surface { transition: transform 180ms ease-out !important; } }
 .map-overview {
   min-height: 2.75rem;
   margin-block-start: .45rem;

@@ -40,7 +40,12 @@ const cameras = [...document.querySelectorAll("[data-camera]")].map((section) =>
       layer.srcset = layer.dataset.small + " 800w, " + layer.dataset.src + " " + layer.getAttribute("width") + "w";
       layer.src = layer.dataset.src;
       await layer.decode();
-    })).then(() => { cutawayReady = true; }).catch(() => { /* Retain the loaded surface frames. */ });
+    })).then(() => {
+      cutawayReady = true;
+      // The first scroll gesture may skip past the surface. Arm while
+      // still at the start, but never replace a frame mid-section on load.
+      if (Number(section.dataset.requested) < 12) cutawayArmed = true;
+    }).catch(() => { /* Retain the loaded surface frames. */ });
   }
 
   function show(index, url) {

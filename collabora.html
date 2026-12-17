@@ -126,7 +126,7 @@
           <h2>Suggerimenti</h2>
           <p data-flow-status="suggestion" role="status">Il modulo suggerimenti è al momento indisponibile. Per domande sul progetto puoi usare i contatti qui sotto.</p>
           <template data-form-template="suggestion">
-          <p>Il suggerimento e l’eventuale nickname possono essere inoltrati a un canale Discord dedicato e a una issue della repository privata. Evita dati personali nel testo.</p>
+          <p>Il suggerimento e l’eventuale nickname possono essere inoltrati a un canale Discord dedicato e a una issue della repository privata. Evita dati personali nel testo. <a href="privacy.html#candidature">Prima di inviare, leggi come trattiamo i dati</a>.</p>
           <form class="community-form" data-form="suggestion">
             <fieldset disabled>
               <legend class="sr-only">Dati del suggerimento</legend>
@@ -144,7 +144,7 @@
       </div>
       <section class="prose content-rule" id="bug-vetrina">
         <h2>Segnala un bug del sito</h2>
-        <p>Per problemi della vetrina pubblica. Il modulo non richiede un account GitHub né un recapito.</p>
+        <p>Per problemi della vetrina pubblica. Il modulo non richiede un account GitHub né un recapito. Se l’invio viene confermato, la segnalazione diventa subito una issue visibile a tutti.</p>
         <p data-flow-status="bug" role="status">Modulo non disponibile al momento. Riprova più tardi.</p>
         <template data-form-template="bug">
           <form class="community-form" data-form="bug">
@@ -157,9 +157,8 @@
               <label>Dispositivo <input name="device" required minlength="2" maxlength="70"></label>
               <label>Sistema operativo <input name="os" required minlength="2" maxlength="70"></label>
               <label>Browser <input name="browser" required minlength="2" maxlength="70"></label>
-              <label>Riferimento a screenshot o video, facoltativo <input name="visual" maxlength="100" placeholder="Es. video del menu che si chiude"></label>
-              <p>Descrivi il materiale senza link o file. La presenza di un riferimento richiede una revisione.</p>
-              <p><strong>Le segnalazioni ammissibili diventano issue visibili a tutti.</strong> Evita nomi, recapiti, token, menzioni e dati personali. <a href="privacy.html#bug">Come trattiamo le segnalazioni</a>.</p>
+              <p><strong>Non allegare file e non inserire link a foto o video.</strong> Se la segnalazione dipende da un’immagine o da un filmato, usa il <a href="https://github.com/gatto178-studio/gattolandia-community/issues/new/choose">modulo GitHub manuale</a> e allega lì soltanto materiale sicuro: le issue sono pubbliche.</p>
+              <p><strong>Il testo ammissibile viene inviato direttamente come issue pubblica; il sito non conserva la segnalazione sul NAS.</strong> Se la risposta non conferma l’esito, il modulo non ritenta e ti invita a controllare le issue prima di inviarla di nuovo. Evita nomi, recapiti, token, menzioni e dati personali. <a href="privacy.html#bug">Come trattiamo le segnalazioni</a>.</p>
               <label class="check"><input name="publicAcknowledged" type="checkbox" required> Ho letto l’avviso sulla pubblicazione.</label>
               <label class="form-trap" aria-hidden="true">Sito web <input name="website" tabindex="-1" autocomplete="off"></label>
               <button type="submit" class="button primary">Invia segnalazione</button>

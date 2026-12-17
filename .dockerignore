@@ -3,6 +3,8 @@
 backend/node_modules
 backend/data
 backend/tests
+/data/community-verifications
+/backend/src/003-bug-review.sql
 backend/config.yml
 backend/.env*
 **/*.log

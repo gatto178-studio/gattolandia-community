@@ -25,14 +25,36 @@ function enableForm(form, simulated) {
   let challenge;
   let attempt;
   let busy = false;
+  let bugOutcomeUnknown = false;
+  let bugPostStarted = false;
+  const bugUnknownKey = "gattolandia-public-bug-outcome-unknown";
+
+  function showPublicIssuesLink() {
+    const link = document.createElement("a");
+    link.href = "https://github.com/gatto178-studio/gattolandia-community/issues";
+    link.textContent = "Controlla le issue pubbliche";
+    link.rel = "noreferrer";
+    status.append(" ", link);
+  }
 
   async function responseData(response) {
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
+      if (form.dataset.form === "bug" && response.status === 503) {
+        throw new Error("Il modulo non è disponibile al momento. Riprova più tardi.");
+      }
       if (response.status === 400 && typeof data.error === "string") throw new Error(data.error);
       if (response.status === 429) throw new Error("Hai fatto diversi tentativi. Aspetta qualche minuto e riprova.");
+      if (response.status === 409 && form.dataset.form === "bug") {
+        const error = new Error(typeof data.error === "string" ? data.error : "Esito non confermato.");
+        error.uncertain = true;
+        throw error;
+      }
       if (response.status === 409) throw new Error("Ricarica la pagina prima di riprovare con dati diversi.");
-      throw new Error("Il modulo è temporaneamente indisponibile. Riprova più tardi.");
+      const error = new Error(form.dataset.form === "bug" && response.status !== 404 && typeof data.error === "string"
+        ? data.error : "Il modulo è temporaneamente indisponibile. Riprova più tardi.");
+      error.uncertain = data.uncertain === true;
+      throw error;
     }
     if (data?.simulated !== simulated) throw new Error("Il modulo è temporaneamente indisponibile.");
     return data;
@@ -53,7 +75,8 @@ function enableForm(form, simulated) {
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (busy) return;
+    if (busy || bugOutcomeUnknown) return;
+    bugPostStarted = false;
 
     const fields = Object.fromEntries(new FormData(form));
     const { website } = fields;
@@ -73,23 +96,54 @@ function enableForm(form, simulated) {
       if (check.error) throw check.error;
       const wait = 1250 - (Date.now() - check.time);
       if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+      bugPostStarted = form.dataset.form === "bug";
+      if (bugPostStarted) {
+        try { sessionStorage.setItem(bugUnknownKey, "1"); } catch { /* in-memory guard remains active */ }
+      }
       const response = await responseData(await fetch(endpoint, {
         method: "POST", credentials: "omit", signal: AbortSignal.timeout(8000),
         headers: { "Content-Type": "application/json", "Idempotency-Key": attempt.key },
         body: JSON.stringify({ fields, website, challenge: check.data.challenge }),
       }));
-      if (!referencePattern.test(response.reference || "")) {
-        throw new Error("Non abbiamo potuto confermare il salvataggio. Riprova con gli stessi dati.");
+      if (form.dataset.form === "bug") {
+        if (typeof response.issue !== "string" ||
+            !/^https:\/\/github\.com\/gatto178-studio\/gattolandia-community\/issues\/[1-9]\d*$/.test(response.issue)) {
+          const error = new Error("La segnalazione non è confermata. Controlla le issue pubbliche prima di riprovare.");
+          error.uncertain = true;
+          throw error;
+        }
+        status.textContent = response.simulated ? "Issue simulata: " : "Issue pubblica creata: ";
+        const issue = document.createElement("a");
+        issue.href = response.issue;
+        issue.textContent = "Apri la segnalazione";
+        issue.rel = "noreferrer";
+        status.append(issue);
+        try { sessionStorage.removeItem(bugUnknownKey); } catch { /* storage may be unavailable */ }
+      } else {
+        if (!referencePattern.test(response.reference || "")) {
+          throw new Error("Non abbiamo potuto confermare il salvataggio. Riprova con gli stessi dati.");
+        }
+        status.textContent = (simulated ? "Richiesta di prova ricevuta. " : "Richiesta ricevuta e salvata. ") +
+          "La consegna ai destinatari è separata. Riferimento " + response.reference;
       }
-      status.textContent = (simulated ? "Richiesta di prova ricevuta. " : "Richiesta ricevuta e salvata. ") +
-        (form.dataset.form === "bug" && fields.visual ? "Il riferimento visivo richiede una revisione. " :
-          "La consegna ai destinatari è separata. ") + "Riferimento " + response.reference;
       if (Object.entries(fields).every(([name, value]) => typeof value === "boolean"
         ? form.elements[name].checked === value : form.elements[name].value === value)) form.reset();
       attempt = undefined;
     } catch (error) {
       const detail = error instanceof TypeError || error.name === "TimeoutError" ? "Servizio temporaneamente irraggiungibile." : error.message;
-      status.textContent = "Ricezione non confermata. " + detail;
+      status.textContent = form.dataset.form === "bug" && !bugPostStarted &&
+        (error instanceof TypeError || error.name === "TimeoutError")
+        ? "Invio non avviato: il servizio non risponde. Riprova più tardi."
+        : "Ricezione non confermata. " + detail;
+      if (form.dataset.form === "bug" && bugPostStarted && (error.uncertain || error instanceof TypeError || error.name === "TimeoutError")) {
+        bugOutcomeUnknown = true;
+        button.disabled = true;
+        status.textContent = "Esito non confermato. Per evitare un doppio invio, non riprovare da questo modulo; controlla le issue pubbliche oppure usa il percorso GitHub manuale.";
+        try { sessionStorage.setItem(bugUnknownKey, "1"); } catch { /* in-memory guard remains active */ }
+        showPublicIssuesLink();
+      } else if (form.dataset.form === "bug" && bugPostStarted) {
+        try { sessionStorage.removeItem(bugUnknownKey); } catch { /* storage may be unavailable */ }
+      }
     } finally {
       challenge = undefined;
       busy = false;
@@ -99,6 +153,15 @@ function enableForm(form, simulated) {
 
   ui.disabled = false;
   status.textContent = simulated ? "Modalità locale. Usa solo dati fittizi." : "";
+  if (form.dataset.form === "bug") {
+    try { bugOutcomeUnknown = sessionStorage.getItem(bugUnknownKey) === "1"; } catch { /* session storage may be unavailable */ }
+    if (bugOutcomeUnknown) {
+      const button = form.querySelector("button");
+      button.disabled = true;
+      status.textContent = "Un invio precedente non ha avuto conferma. Non inviare di nuovo; controlla prima le issue pubbliche.";
+      showPublicIssuesLink();
+    }
+  }
 }
 
 const flowStatuses = [...document.querySelectorAll("[data-flow-status]")];

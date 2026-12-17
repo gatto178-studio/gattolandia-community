@@ -1,3 +1,5 @@
+import { responseData } from "/studio/response.mjs";
+
 const get = (selector) => document.querySelector(selector);
 const all = (selector) => Array.from(document.querySelectorAll(selector));
 const status = get("#save-status");
@@ -36,9 +38,9 @@ async function request(path, { method = "GET", data, file } = {}) {
     method, headers, body: file ?? (data ? JSON.stringify(data) : undefined),
     signal: AbortSignal.timeout(file ? 30000 : 10000),
   });
-  const result = response.status === 204 ? undefined : await response.json();
+  const result = await responseData(response);
   if (!response.ok) {
-    const error = new Error(result?.error || "Richiesta non riuscita.");
+    const error = new Error(result?.error || result?.message || "Richiesta non riuscita.");
     error.status = response.status;
     throw error;
   }

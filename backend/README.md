@@ -138,7 +138,7 @@ La vetrina funziona anche con l’API spenta. La disponibilità proviene da `GET
 2. Predisporre la revisione NAS con i flag di raccolta spenti. Verificare `/healthz`, la provenienza dell’immagine installata e la risposta di disponibilità dall’origine pubblica. Il preflight riuscito non prova che una route GET esista. Lasciare `trustTunnel` secondo la topologia approvata.
 3. Confermare i dati dell’informativa, le destinazioni, le basi per finalità e la conservazione prima di scegliere i flag. In un ambiente controllato provare `oauth` con callback `/auth/discord/callback` e scope `identify`, poi `newsletter` con consenso, DM bloccato, conferma e revoca. Verificare che una revoca precedente all’invio escluda il destinatario.
 4. Abilitare in ambiente controllato `forms` e scegliere separatamente `applications` e `suggestions`. La candidatura richiede bot, server, canale riservato e destinatario DM. Il suggerimento richiede canale dedicato e token Issues della sola repository privata `gatto178-studio/gattolandia`. Verificare ricevuta, consegna e recupero dopo un esito ambiguo. Nei file precedenti, omettere le due opzioni individuali mantiene il significato di `forms: true`.
-5. Lasciare `bugReports: false` finché l’owner non approva gestione e moderazione delle segnalazioni pubbliche. Per attivarlo occorrono `privacy.publicBugConfirmed` e `GITHUB_PUBLIC_BUG_TOKEN` dedicato alla sola repository pubblica, permesso Issues in scrittura, separato da suggerimenti e Pages. Il servizio non importa materiale multimediale. Le segnalazioni con riferimenti restano in revisione; nessuna ripresa automatica. Prima di aprire, definire chi revisiona, quali dati può leggere e come decide la chiusura o l’eventuale pubblicazione.
+5. Lasciare `bugReports: false` finché sono approvati informativa e avviso pubblico e verificati `privacy.publicBugConfirmed` e `GITHUB_PUBLIC_BUG_TOKEN`, dedicato alla sola repository pubblica `gatto178-studio/gattolandia-community` con permesso **Issues: write** e distinto dai token per Issue private e Pages. Il nuovo invio crea direttamente un’Issue con i soli campi del modulo: non salva payload, riferimenti, esiti o coda nel database NAS; non importa file o link. Per una segnalazione con foto/video usare il modulo GitHub manuale. Un esito remoto ambiguo non viene riprovato automaticamente: il visitatore riceve l’avviso e il link alle Issue. Il rate limit e la chiave anti-doppio invio sono temporanei in memoria del singolo processo, non una deduplica persistente.
 6. Aprire un flusso per volta, dopo una prova reale autorizzata con account e destinazioni di prova. `pages` abilita la pubblicazione da Studio e ha un rilascio indipendente. Per rollback spegnere il flag interessato nella configurazione autorizzata, verificare che il modulo scompaia e sospendere la rispettiva coda. Verificare gli esiti incerti prima di riprendere; non rispedire manualmente alla cieca. Per la vetrina usare l’ultimo snapshot noto e completo, senza avviare bootstrap.
 
 ### Informativa da approvare e regole da discutere
@@ -146,3 +146,142 @@ La vetrina funziona anche con l’API spenta. La disponibilità proviene da `GET
 - Confermare titolare e recapito operativo, basi distinte per ciascuna finalità, ruoli e destinatari, trasferimenti e garanzie applicabili, modalità di esercizio dei diritti e reclamo. Per orientare la verifica consultare gli articoli 13, 15–22 e 77 del Regolamento UE 2016/679.
 - Validare l’eventuale durata di 30 giorni in `privacy.retentionDays` per gli invii NAS. Questo valore non cancella le copie esterne e non si applica automaticamente alle consegne ancora in coda, ambigue o in revisione. Confermare `noticeRetentionDays`, la gestione degli iscritti attivi, backup e ripristini, copie Discord/GitHub e log a monte. Non promettere cancellazioni da sistemi esterni senza una procedura.
 - Bozza di partecipazione, da approvare prima di pubblicarla. Rispetto degli altri, niente molestie o diffusione di recapiti, niente accessi al playtest senza invito, segnalazioni della vetrina separate dalla moderazione di gioco. Confermare a chi segnalare, come gestire utenti più giovani, ricorsi e sanzioni; i 14 anni riguardano il percorso di candidatura.
+
+## Diagnosi e aggiornamento della route pubblica sul Synology
+
+Dalla replica operativa autorizzata, in sola lettura. Usa il progetto e il servizio
+effettivi verificati da Container Manager. Gli esempi sotto assumono il progetto
+`gattolandia-community-nas` e il servizio `nas`. Non usare `docker compose config`
+senza `--quiet` e non stampare `.Config.Env`.
+
+```sh
+c="$(docker ps -q --filter label=com.docker.compose.project=gattolandia-community-nas --filter label=com.docker.compose.service=nas)"
+test "$(printf '%s\n' "$c" | awk 'NF{n++} END{print n+0}')" = 1 || exit 1
+docker inspect --format 'name={{.Name}} image={{.Config.Image}} id={{.Image}} revision={{index .Config.Labels "org.opencontainers.image.revision"}} service={{index .Config.Labels "com.docker.compose.service"}} {{range .Mounts}}{{println .Destination .Source .RW}}{{end}}' "$c"
+docker exec "$c" node -e 'const fs=require("node:fs");const p=process.env.GATTO_CONFIG;console.log("configPath",p||"default");console.log("routeInImage",fs.readFileSync("/app/backend/src/forms.mjs","utf8").includes("/api/public/availability"));fetch("http://127.0.0.1:8780/api/public/availability",{headers:{Origin:"https://gattolandia.gattogamer178.it"}}).then(r=>console.log("availability",r.status,"cors",r.headers.get("access-control-allow-origin"))).catch(()=>{console.error("API locale irraggiungibile");process.exitCode=1;});'
+```
+
+Per l’aggiornamento autorizzato, mantenere il checkout e il progetto operativi.
+Preparare l’immagine dalla revisione approvata con il comando `build nas`. Conservare
+il tag dell’immagine precedente e un backup verificato. Mantenere i flag di raccolta
+spenti e congelare le scritture Studio durante la finestra, perché lo schema 3
+richiede il ripristino del backup se si torna a un binario che legge solo lo schema 2.
+
+```sh
+nas() { docker compose -p gattolandia-community-nas --env-file backend/.env -f backend/compose.yml "$@"; }
+old="$(nas ps -q nas)"
+image="$(docker inspect --format '{{.Image}}' "$old")"
+docker tag "$image" gattolandia-nas-rollback:pre-residui
+export GATTO_REVISION="$(git rev-parse HEAD)"
+nas config --quiet
+nas build nas
+nas stop nas
+```
+
+A servizio fermo, archiviare il volume esistente con la procedura di backup
+di questa guida. Conservare checksum e configurazione operativa nell’archivio
+protetto. Provare il ripristino in un volume separato prima di continuare.
+Il connettore Tunnel può restare in esecuzione. Il prossimo comando ricrea
+soltanto `nas`, mantiene il volume e rimonta la configurazione originale.
+
+```sh
+nas up -d --no-deps --no-build --wait --wait-timeout 90 nas
+curl -fsS https://api-gattolandia.gattogamer178.it/healthz
+curl -fsS -H 'Origin: https://gattolandia.gattogamer178.it' https://api-gattolandia.gattogamer178.it/api/public/availability
+```
+
+Controllare la revisione con la diagnosi sopra. Lo stato deve rispondere `200`
+con raccolta spenta. Verificare redirect di Studio e un accesso OAuth già
+autorizzato. Testare separatamente candidature, suggerimenti, newsletter e bug.
+Il profilo prudente di partenza usa `forms: false`, `applications: false`,
+`suggestions: false`, `newsletter: false`, `bugReports: false`. Il valore
+operativo di `oauth` e `pages` ha un ciclo proprio. A ogni attivazione di
+`forms` impostare esplicitamente le due sottosezioni per non ereditare il
+comportamento legacy. I due flag di conferma privacy richiedono approvazione.
+
+Per rollback, fermare soltanto `nas`, riutilizzare l’immagine taggata e una copia
+ripristinata del volume pre-migrazione. Applicare questo override a un **nuovo**
+volume di recupero già ripristinato dalla copia verificata, senza sovrascrivere
+il volume aggiornato. Mantenere i flag spenti e ripetere salute, OAuth e
+riconciliazione prima di riaprire i flussi:
+
+```yaml
+services:
+  nas:
+    image: gattolandia-nas-rollback:pre-residui
+volumes:
+  gattolandia_data:
+    external: true
+    name: gattolandia-community-recovery_gattolandia_data
+```
+
+```sh
+docker compose -p gattolandia-community-nas --env-file backend/.env -f backend/compose.yml -f /percorso/protetto/rollback.yml up -d --no-deps --no-build --wait nas
+```
+
+### Segnalazioni pubbliche della vetrina
+
+Il form accetta solo pagina, problema, risultato atteso, passaggi e ambiente
+tecnico. Dopo validazione il servizio manda un singolo `POST /issues` alla
+repository pubblica fissa con `GITHUB_PUBLIC_BUG_TOKEN`; la credenziale è
+separata da quella per le Issue private e da quella Actions di Pages. Non sono
+accettati allegati o link a media: il sito non li scarica, archivia o
+ripubblica. L’utente riceve il link dell’Issue soltanto dopo una risposta
+GitHub verificata. In caso di timeout o risposta illeggibile il servizio non
+ritenta e non dichiara successo. Controllare le Issue prima di ogni eventuale
+invio manuale successivo.
+
+Questo percorso non usa `submissions`, `deliveries`, file o SQLite. I limiti
+anti-spam e l’idempotenza per chiave durano nella memoria del singolo processo;
+non sopravvivono al riavvio e non sono una deduplica persistente. Le eventuali
+tabelle della precedente prova **Revisioni bug** sono lasciate intatte per non
+alterare database già esistenti, ma il nuovo handler e la coda non le leggono.
+Le vecchie righe `bug` in coda sono conservate e non vengono inviate: vanno
+riconciliate prima di qualsiasi migrazione che le riguardi.
+
+Prima di attivare `bugReports`, l’owner deve approvare la policy di
+pubblicazione, il testo privacy e `privacy.publicBugConfirmed`; configurare il
+token dedicato con il solo permesso Issues: write nella repo pubblica; poi
+rilasciare questa revisione, verificare disponibilità e fare una prova
+autorizzata su una repo di test. Non attivare il flag sul codice precedente.
+
+### Attivazione indipendente di Pages
+
+`integrations.pages` abilita la pubblicazione da Studio ed è indipendente dai
+flag di raccolta e da `privacy.confirmed`. Prima di abilitarlo, verificare che
+il container monti `backend/config.yml` in sola lettura, che il repository e
+ref siano `gatto178-studio/gattolandia-community` e `main`, che OAuth resti
+attivo, che `GITHUB_PAGES_TOKEN` sia dedicato con Actions: write e che
+`PAGES_DOWNLOAD_TOKEN` e `PAGES_REPORT_TOKEN` siano presenti e configurati
+separatamente nel runner. La presenza dei nomi nel file ambiente non prova
+scope o segreti del runner. Dopo il solo cambio `pages: true`, ricreare il
+servizio senza build né `--renew-anon-volumes`, conservando volume, tunnel,
+OAuth e segreti; controllare health, accesso Studio e disponibilità. Questo
+abilita il pannello, ma non prova un dispatch né pubblica una bozza.
+
+### Consegne Discord e runner Pages
+
+Le notifiche Discord usano embed con menzioni disabilitate. Una candidatura ha
+due consegne indipendenti: il canale riservato e, solo dopo la conferma del
+canale, il DM al referente con il solo riferimento. Per un suggerimento il
+runner salva prima l’URL `html_url` esatto restituito da GitHub; il messaggio al
+canale contiene il link verificato all’issue privata. Se l’issue è già stata
+creata, i retry riguardano il solo messaggio Discord. Le vecchie consegne con
+solo numero e senza URL restano in verifica manuale e non ricreano l’issue.
+
+Il test DM Studio distingue l’accodamento (HTTP 202) dalla consegna: la scheda
+mostra il risultato della coda, che diventa accettato, bloccato o errore solo
+dopo la risposta dell’adapter Discord. La presenza online è facoltativa tramite
+`integrations.gatewayPresence`; usa il bot già configurato, intent `0`, non è
+avviata nel profilo locale e non blocca le chiamate Discord HTTP se il Gateway
+non è raggiungibile.
+
+Il job `report` del workflow Pages viene eseguito anche quando `package` o
+`deploy` falliscono. Un errore di download può essere riportato senza digest;
+`Online` richiede invece package e deploy riusciti, un callback autenticato e
+il digest identico a quello della revisione NAS in attesa. Il runner stampa la
+fase, lo status HTTP, il tipo di risposta e l’eventuale Ray ID, senza stampare
+body o credenziali. Il callback non sostituisce la revisione online precedente.
+Il Dockerfile normalizza i permessi delle sorgenti nell’immagine e verifica in
+build la lettura di un file reso temporaneamente restrittivo, mantenendo il
+processo finale come utente `node`.

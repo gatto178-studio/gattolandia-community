@@ -19,6 +19,7 @@ integrations:
   bugReports: false
   pages: false
   newsletter: false
+  gatewayPresence: false
 privacy:
   confirmed: false
   publicBugConfirmed: false

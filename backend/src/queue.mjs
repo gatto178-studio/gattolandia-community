@@ -10,6 +10,14 @@ export async function makeQueue(config, db, adapter, noticeWork) {
   let active;
   let lastCleanup = 0;
 
+  function logDiscordFailure(job, error) {
+    if (error?.service !== "Discord") return;
+    const destination = job.target === "dm" ? "owner-dm" :
+      job.kind === "application" ? "applications-channel" : "suggestions-channel";
+    console.warn(JSON.stringify({ event: "discord_delivery", destination, reference: job.submission,
+      http: error.httpStatus || 0, code: error.discordCode, kind: error.kind }));
+  }
+
   async function delivery(row, now) {
     const { submission, target } = row;
     const job = { ...row, payload: JSON.parse(row.payload) };
@@ -28,6 +36,26 @@ export async function makeQueue(config, db, adapter, noticeWork) {
       }
       job.link = adapter.link(parent.dest, parent.remote);
     }
+    if (target === "discord" && job.kind === "suggestion") {
+      const issue = await db.get("SELECT state,remote FROM deliveries WHERE submission=? AND target='issue'", submission);
+      if (issue?.state === "failed" || issue?.state === "review" || issue?.state === "skipped") {
+        await update("skipped", "Il messaggio Discord resta sospeso: issue non consegnata o da verificare.");
+        return;
+      }
+      if (issue?.state !== "sent") {
+        await update("queued", "In attesa della issue confermata.", config.tick * 4);
+        return;
+      }
+      const issueRepo = config.github?.issuesRepo || (config.local ? "gatto178-studio/gattolandia" : "");
+      const expected = `https://github.com/${issueRepo}/issues/`;
+      const issueNumber = typeof issue.remote === "string" && issue.remote.startsWith(expected) ? issue.remote.slice(expected.length) : "";
+      if (!/^[1-9]\d*$/.test(issueNumber)) {
+        await update("failed", "Issue già consegnata, ma il suo URL non è disponibile. Verifica manuale necessaria.");
+        return;
+      }
+      job.issueUrl = issue.remote;
+      job.issueNumber = Number(issueNumber);
+    }
     const delay = Math.min(config.tick * 2 ** Math.min(row.attempts + 1, 7), hour);
     await db.run("UPDATE deliveries SET state='processing', attempts=attempts+1 WHERE submission=? AND target=?", submission, target);
     try {
@@ -43,6 +71,7 @@ export async function makeQueue(config, db, adapter, noticeWork) {
       await db.run("UPDATE deliveries SET dest=? WHERE submission=? AND target=?", job.dest, submission, target);
       await update("sent", "", 0, ensureRemoteResult(await adapter.deliver(job)));
     } catch (error) {
+      logDiscordFailure(job, error);
       const kind = error instanceof RemoteError ? error.kind : "uncertain";
       const note = error instanceof RemoteError ? error.message : "Errore durante l’invio.";
       if (row.state === "uncertain" && job.dest) {
@@ -74,6 +103,7 @@ export async function makeQueue(config, db, adapter, noticeWork) {
       const result = await adapter.releaseStatus(row);
       if (result === "online") await stop("online");
       else if (result === "error") await stop("error", "Il runner ha segnalato un deploy non riuscito.");
+      else if (result === "unverified") await stop("error", "Il run è terminato, ma il digest non è stato confermato dal servizio NAS.");
       else await later("reconcile", Math.min(hour, config.tick * 8),
         now - row.created > hour ? "Conferma del deploy ancora assente. Controlla la revisione nel runner." : "");
     } catch (error) {
@@ -111,14 +141,13 @@ export async function makeQueue(config, db, adapter, noticeWork) {
             AND state IN ('queued','sending','uncertain'))`, cutoff, now);
       }
     }
-    if (config.collect || config.bugReports) {
+    if (config.collect) {
       const job = await db.get(`SELECT deliveries.*, s.kind, s.payload, s.created FROM deliveries
         JOIN submissions s ON s.id=deliveries.submission
         WHERE state IN ('queued','uncertain') AND next<=?
-          AND ((s.kind='application' AND ?) OR (s.kind='suggestion' AND ?) OR (s.kind='bug' AND ?))
+          AND ((s.kind='application' AND ?) OR (s.kind='suggestion' AND ?))
         ORDER BY next, target LIMIT 1`, now,
-      Number(formEnabled(config, "application")), Number(formEnabled(config, "suggestion")),
-      Number(formEnabled(config, "bug")));
+      Number(formEnabled(config, "application")), Number(formEnabled(config, "suggestion")));
       if (job) await delivery(job, now);
     }
     await noticeWork(now);

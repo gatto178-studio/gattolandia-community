@@ -34,7 +34,7 @@ export function localConfig(overrides = {}) {
     origins: [`http://127.0.0.1:${port}`, "http://127.0.0.1:8000"],
     data: resolve(process.env.GATTO_LOCAL_DATA || "data/local"), secret: randomBytes(32).toString("hex"),
     owner: localActors.owner, editors: [localActors.editor],
-    collect: true, bugReports: true, publish: true, newsletter: true, oauth: false, retentionDays: 7, noticeRetentionDays: 7,
+    collect: true, bugReports: true, publish: true, newsletter: true, oauth: false, gatewayPresence: false, retentionDays: 7, noticeRetentionDays: 7,
     tick: 250, ...overrides,
   };
 }
@@ -74,6 +74,11 @@ export async function configuration(local) {
   const bugReports = integrations.bugReports === true;
   const publish = integrations.pages === true;
   const newsletter = integrations.newsletter === true;
+  const gatewayPresence = integrations.gatewayPresence === true;
+  if (integrations.gatewayPresence !== undefined && typeof integrations.gatewayPresence !== "boolean") {
+    throw new Error("Il flag gatewayPresence deve essere booleano.");
+  }
+  if (gatewayPresence && !env.DISCORD_BOT_TOKEN) throw new Error("Per la presenza Gateway serve DISCORD_BOT_TOKEN.");
   if (newsletter && (!oauth || !env.DISCORD_BOT_TOKEN || !positiveDays(privacy.noticeRetentionDays))) {
     throw new Error("Per gli annunci servono accesso Discord, bot e conservazione confermata per gli esiti.");
   }
@@ -109,7 +114,7 @@ export async function configuration(local) {
     local: false, host: "0.0.0.0", port: 8780, api: apiOrigin, origins: [publicOrigin],
     owner: ids.owner, editors: ids.editors, ids, github,
     data: resolve(env.GATTO_DATA || "data/service"), secret: env.GATTO_SECRET,
-    privacy, retentionDays: privacy.retentionDays || 7, noticeRetentionDays: privacy.noticeRetentionDays, oauth, collect, formKinds, bugReports, publish, newsletter,
+    privacy, retentionDays: privacy.retentionDays || 7, noticeRetentionDays: privacy.noticeRetentionDays, oauth, collect, formKinds, bugReports, publish, newsletter, gatewayPresence,
     tick: 2500, env,
     trustTunnel: config.trustTunnel === true,
   };

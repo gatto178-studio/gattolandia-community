@@ -13,6 +13,8 @@ Thumbs.db
 *.sqlite-wal
 *.sqlite-shm
 *.log
+/data/community-verifications/
+/backend/src/003-bug-review.sql
 __pycache__/
 .env
 .env.*

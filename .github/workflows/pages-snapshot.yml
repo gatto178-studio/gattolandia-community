@@ -81,7 +81,7 @@ jobs:
 
   report:
     needs: [package, deploy]
-    if: always() && !inputs.bootstrap && needs.package.result == 'success'
+    if: always() && !inputs.bootstrap
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -93,6 +93,7 @@ jobs:
       - env:
           REVISION: ${{ inputs.revision }}
           SNAPSHOT_DIGEST: ${{ needs.package.outputs.digest }}
+          PACKAGE_RESULT: ${{ needs.package.result }}
           DEPLOY_RESULT: ${{ needs.deploy.result }}
           REPORT_TOKEN: ${{ secrets.PAGES_REPORT_TOKEN }}
         run: python3 backend/scripts/pages_snapshot.py report

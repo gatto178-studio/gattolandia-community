@@ -1,13 +1,18 @@
 import hashlib
+import io
+import json
 import os
+import sys
 import unittest
+import urllib.error
+import urllib.request
 from html.parser import HTMLParser
 from xml.etree import ElementTree
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
-from scripts.pages_snapshot import extract
+from scripts.pages_snapshot import NoRedirect, extract, main, open_checked
 
 
 class SnapshotVerifier(unittest.TestCase):
@@ -86,6 +91,68 @@ class SnapshotVerifier(unittest.TestCase):
             contents = archive.read_bytes()
             with self.assertRaisesRegex(ValueError, "non pubblico"):
                 extract(contents, hashlib.sha256(contents).hexdigest(), Path(area) / "traversal")
+
+    def test_runner_reports_download_failures_without_leaking_body_or_headers(self):
+        class Opener:
+            def __init__(self, status):
+                self.status = status
+
+            def open(self, request, timeout):
+                raise urllib.error.HTTPError(request.full_url, self.status, "fixture", {
+                    "Content-Type": "application/json", "CF-Ray": "ray-fixture-123",
+                }, io.BytesIO(b"secret response body"))
+
+        for status in (401, 403, 404):
+            with self.subTest(status=status):
+                with self.assertRaises(RuntimeError) as error:
+                    open_checked(Opener(status), urllib.request.Request("https://api.example.invalid/snapshot"), 1, "download snapshot")
+                text = str(error.exception)
+                self.assertIn(f"HTTP {status}", text)
+                self.assertIn("application/json", text)
+                self.assertIn("ray-fixture-123", text)
+                self.assertNotIn("secret response body", text)
+        self.assertIsNone(NoRedirect().redirect_request(None, None, None, None, None, None))
+
+    def test_runner_reports_failed_package_without_digest_and_success_with_digest(self):
+        class Response:
+            status = 204
+            headers = {"Content-Type": "application/json"}
+
+            def __enter__(self): return self
+            def __exit__(self, *_args): return False
+
+        class Opener:
+            def __init__(self): self.request = None
+            def open(self, request, timeout):
+                self.request = request
+                return Response()
+
+        env_keys = ("REVISION", "SNAPSHOT_DIGEST", "PACKAGE_RESULT", "DEPLOY_RESULT", "REPORT_TOKEN")
+        prior = {key: os.environ.get(key) for key in env_keys}
+        os.environ.update({"REVISION": "034d1d63-7c0f-47b3-9155-4099afb61d3a",
+                           "SNAPSHOT_DIGEST": "", "PACKAGE_RESULT": "failure", "DEPLOY_RESULT": "skipped",
+                           "REPORT_TOKEN": "fixture-report-token"})
+        try:
+            opener = Opener()
+            main(["pages_snapshot.py", "report"], opener)
+            failure = json.loads(opener.request.data)
+            self.assertEqual(failure, {"result": "error"})
+            self.assertTrue(opener.request.full_url.endswith("/report"))
+            self.assertEqual(opener.request.get_method(), "POST")
+
+            digest = "c" * 64
+            os.environ.update({"SNAPSHOT_DIGEST": digest, "PACKAGE_RESULT": "success", "DEPLOY_RESULT": "success"})
+            opener = Opener()
+            main(["pages_snapshot.py", "report"], opener)
+            self.assertEqual(json.loads(opener.request.data), {"result": "online", "digest": digest})
+
+            os.environ["SNAPSHOT_DIGEST"] = "bad"
+            with self.assertRaisesRegex(RuntimeError, "digest assente o non valido"):
+                main(["pages_snapshot.py", "report"], Opener())
+        finally:
+            for key, value in prior.items():
+                if value is None: os.environ.pop(key, None)
+                else: os.environ[key] = value
 
 
 if __name__ == "__main__":

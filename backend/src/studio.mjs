@@ -15,6 +15,24 @@ const read = (row) => ({ id: row.id, version: row.version, updated: row.updated,
 const snapshotFile = (config, id) => join(config.data, "snapshots", id + ".zip");
 export const webpFile = (config, id) => join(config.data, "media", id + ".webp");
 
+export async function recordSnapshotReport(db, id, body = {}) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new HttpError(400, "Esito non valido.");
+  const { digest, result } = body;
+  if (invalidId(id) || !["online", "error"].includes(result) ||
+      (digest !== undefined && (typeof digest !== "string" || !/^[a-f0-9]{64}$/.test(digest))) ||
+      (result === "online" && typeof digest !== "string")) throw new HttpError(400, "Esito non valido.");
+  const target = await db.get("SELECT status,digest FROM releases WHERE id=?", id);
+  if (!target || (digest && !equal(digest, target.digest)) ||
+      (result === "online" && !equal(digest, target.digest)) ||
+      !["pending", result].includes(target.status)) {
+    throw new HttpError(409, "Esito non corrispondente alla revisione attesa.");
+  }
+  if (target.status === result) return;
+  await db.run(`UPDATE releases SET status=?, phase='done', updated=?, note=?
+    WHERE id=? AND digest=? AND status='pending'`,
+    result, Date.now(), result === "error" ? "Il runner ha segnalato un deploy non riuscito." : "", id, target.digest);
+}
+
 async function getDraft(db, id) {
   const draft = !invalidId(id) && await db.get("SELECT * FROM drafts WHERE id=?", id);
   if (!draft) throw new HttpError(404, "Bozza non trovata.");
@@ -245,17 +263,7 @@ export async function mountStudio(app, config, db, auth) {
     });
     app.post("/internal/snapshots/:id/report", async (req, res) => {
       if (!equal(req.get("Authorization"), `Bearer ${config.env.PAGES_REPORT_TOKEN}`)) throw new HttpError(401, "Accesso rifiutato.");
-      const { id } = req.params;
-      const { digest, result } = req.body ?? {};
-      if (invalidId(id) || typeof digest !== "string" || !/^[a-f0-9]{64}$/.test(digest) ||
-          !["online", "error"].includes(result)) throw new HttpError(400, "Esito non valido.");
-      const target = await db.get("SELECT status,digest FROM releases WHERE id=?", id);
-      if (!target || !equal(digest, target.digest) || !["pending", result].includes(target.status)) {
-        throw new HttpError(409, "Esito non corrispondente alla revisione attesa.");
-      }
-      await db.run(`UPDATE releases SET status=?, phase='done', updated=?, note=?
-        WHERE id=? AND digest=? AND status='pending'`,
-        result, Date.now(), result === "error" ? "Il runner ha segnalato un deploy non riuscito." : "", id, digest);
+      await recordSnapshotReport(db, req.params.id, req.body ?? {});
       res.sendStatus(204);
     });
   }

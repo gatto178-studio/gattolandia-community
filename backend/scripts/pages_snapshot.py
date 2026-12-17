@@ -34,6 +34,25 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def response_error(phase, error):
+    status = getattr(error, "code", 0) or 0
+    headers = getattr(error, "headers", {}) or {}
+    raw_type = headers.get("Content-Type", "")
+    content_type = raw_type if re.fullmatch(r"[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+", raw_type) else "unknown"
+    ray = headers.get("CF-Ray", "")
+    suffix = f", Ray ID {ray}" if re.fullmatch(r"[A-Za-z0-9-]{1,100}", ray) else ""
+    return RuntimeError(f"{phase}: HTTP {status}, risposta {content_type}{suffix}")
+
+
+def open_checked(opener, request, timeout, phase):
+    try:
+        return opener.open(request, timeout=timeout)
+    except urllib.error.HTTPError as error:
+        raise response_error(phase, error) from None
+    except (urllib.error.URLError, TimeoutError, OSError):
+        raise RuntimeError(f"{phase}: errore di rete o timeout") from None
+
+
 def extract(archive, digest, output):
     if not re.fullmatch(r"[a-f0-9]{64}", digest) or hashlib.sha256(archive).hexdigest() != digest:
         raise ValueError("Impronta dello snapshot non valida")
@@ -55,35 +74,53 @@ def extract(archive, digest, output):
                 file.write(bundle.read(member))
 
 
-def main():
+def main(argv=None, opener=None):
+    argv = argv or sys.argv
     revision = os.environ.get("REVISION", "")
     if not re.fullmatch(REVISION, revision):
         raise SystemExit("ID revisione non valido")
-    opener = urllib.request.build_opener(NoRedirect)
+    opener = opener or urllib.request.build_opener(NoRedirect)
     url = f"{ORIGIN}/internal/snapshots/{revision}"
-    if sys.argv[1] == "download":
+    if argv[1] == "download":
         request = urllib.request.Request(url, headers={"Authorization": "Bearer " + os.environ["DOWNLOAD_TOKEN"]})
-        with opener.open(request, timeout=30) as response:
+        with open_checked(opener, request, 30, "download snapshot") as response:
             digest = response.headers.get("X-Snapshot-SHA256", "")
             archive = response.read(MAX_BYTES + 1)
         if len(archive) > MAX_BYTES:
             raise ValueError("Archivio troppo grande")
-        extract(archive, digest, Path("pages-artifact"))
+        try:
+            extract(archive, digest, Path("pages-artifact"))
+        except (ValueError, OSError) as error:
+            raise RuntimeError(f"validazione snapshot: {error}") from None
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as file:
             file.write(f"digest={digest}\n")
     else:
         import json
-        digest = os.environ["SNAPSHOT_DIGEST"]
-        result = os.environ["DEPLOY_RESULT"]
-        if not re.fullmatch(r"[a-f0-9]{64}", digest) or result not in {"success", "failure", "cancelled", "skipped"}:
-            raise ValueError("Esito privo di revisione verificata")
-        data = json.dumps({"digest": digest, "result": "online" if result == "success" else "error"}).encode()
+        digest = os.environ.get("SNAPSHOT_DIGEST", "")
+        package = os.environ.get("PACKAGE_RESULT", "failure")
+        deploy = os.environ.get("DEPLOY_RESULT", "failure")
+        succeeded = package == "success" and deploy == "success"
+        if succeeded and not re.fullmatch(r"[a-f0-9]{64}", digest):
+            raise RuntimeError("report esito: digest assente o non valido dopo il deploy")
+        result = "online" if succeeded else "error"
+        data = {"result": result}
+        if digest:
+            if not re.fullmatch(r"[a-f0-9]{64}", digest):
+                raise RuntimeError("report esito: digest non valido")
+            data["digest"] = digest
+        data = json.dumps(data).encode()
         request = urllib.request.Request(url + "/report", data=data, method="POST", headers={
             "Authorization": "Bearer " + os.environ["REPORT_TOKEN"], "Content-Type": "application/json",
         })
-        with opener.open(request, timeout=12):
+        with open_checked(opener, request, 12, "report esito") as response:
+            if response.status not in {200, 202, 204}:
+                raise RuntimeError(f"report esito: HTTP {response.status}, risposta {response.headers.get('Content-Type', 'unknown')}")
             pass
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except RuntimeError as error:
+        print(str(error), file=sys.stderr)
+        raise SystemExit(1)

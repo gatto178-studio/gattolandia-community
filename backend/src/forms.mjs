@@ -4,11 +4,11 @@ import { hash, sign, equal, consumeLimit } from "./security.mjs";
 import { run } from "./db.mjs";
 
 const day = 86_400_000;
-const targets = { application: ["discord", "dm"], suggestion: ["discord", "issue"], bug: ["public-issue"] };
+const targets = { application: ["discord", "dm"], suggestion: ["discord", "issue"] };
 const allowed = {
   application: ["discord", "github", "age", "interest", "interestOther", "agent", "agentOther", "motivation"],
   suggestion: ["title", "text", "nickname"],
-  bug: ["page", "problem", "expected", "steps", "device", "os", "browser", "visual", "publicAcknowledged"],
+  bug: ["page", "problem", "expected", "steps", "device", "os", "browser", "publicAcknowledged"],
 };
 
 function field(value, min, max, label) {
@@ -62,7 +62,6 @@ function publicBug(data) {
     device: bugText(data.device, 2, 70, "Dispositivo"),
     os: bugText(data.os, 2, 70, "Sistema operativo"),
     browser: bugText(data.browser, 2, 70, "Browser"),
-    visual: bugText(data.visual ?? "", 0, 100, "Riferimento visivo"),
   };
 }
 
@@ -88,7 +87,28 @@ function submission(kind, body) {
   };
 }
 
-export function mountForms(app, config, db) {
+export function mountForms(app, config, db, adapter) {
+  // Public bug reports are sent directly to the fixed public repository. Keep
+  // only short-lived idempotency/rate-limit metadata in memory; never persist
+  // their text, delivery result, or queue state in SQLite.
+  const bugRequests = new Map();
+  const bugRates = new Map();
+  const bugNonces = new Map();
+  const prune = (map, now) => {
+    for (const [key, value] of map) if (value.expires <= now) map.delete(key);
+  };
+  const putBounded = (map, key, value) => {
+    if (map.size >= 10_000 && !map.has(key)) map.delete(map.keys().next().value);
+    map.set(key, value);
+  };
+  const limitBug = (req, bucket, max) => {
+    const now = Date.now();
+    prune(bugRates, now);
+    const id = sign(config.secret, `bug:${bucket}:${req.clientIP}:${Math.floor(now / 900_000)}`);
+    const count = (bugRates.get(id)?.count || 0) + 1;
+    putBounded(bugRates, id, { count, expires: (Math.floor(now / 900_000) + 1) * 900_000 });
+    if (count > max) throw new HttpError(429, "Hai fatto diversi tentativi. Aspetta qualche minuto e riprova.");
+  };
   app.get("/api/public/availability", (req, res) => {
     res.vary("Origin");
     const origin = req.get("Origin") ||
@@ -114,7 +134,7 @@ export function mountForms(app, config, db) {
     res.set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
     res.set("Access-Control-Allow-Headers", "Content-Type, Idempotency-Key");
     if (req.method === "OPTIONS") return res.sendStatus(204);
-    if (!Object.hasOwn(targets, req.params.kind)) throw new HttpError(404, "Modulo sconosciuto.");
+    if (!Object.hasOwn(allowed, req.params.kind)) throw new HttpError(404, "Modulo sconosciuto.");
     if (!formEnabled(config, req.params.kind)) throw new HttpError(503, "Il modulo non è ancora attivo.");
     next();
   });
@@ -122,6 +142,12 @@ export function mountForms(app, config, db) {
   const binding = (req, time, nonce) => sign(config.secret, `${req.params.kind}:${req.formOrigin}:${req.clientIP}:${time}:${nonce}`);
 
   app.get(path, async (req, res) => {
+    if (req.params.kind === "bug") {
+      limitBug(req, "challenge", 20);
+      const now = Date.now();
+      const nonce = randomUUID();
+      return res.json({ challenge: `${now}.${nonce}.${binding(req, now, nonce)}`, simulated: config.local });
+    }
     await consumeLimit(db, "challenge:" + fingerprint(req), 900000, 30);
     const now = Date.now();
     const nonce = randomUUID();
@@ -134,7 +160,49 @@ export function mountForms(app, config, db) {
     const kind = req.params.kind;
     if (req.body?.website !== "") throw new HttpError(400, "Invio respinto dai controlli antispam.");
     const fields = submission(kind, req.body);
-    const needsReview = kind === "bug" && Boolean(fields.visual);
+    if (kind === "bug") {
+      limitBug(req, "submit", 6);
+      const requestKey = sign(config.secret, `bug-idempotency:${req.clientIP}:${key}`);
+      prune(bugRequests, Date.now());
+      const digest = sign(config.secret, hash(JSON.stringify(fields)));
+      const previous = bugRequests.get(requestKey);
+      if (previous?.state === "sent") {
+        if (!equal(previous.digest, digest)) throw new HttpError(409, "Questo riferimento appartiene già a un altro invio.");
+        return res.status(200).json(previous.result);
+      }
+      if (previous) throw new HttpError(409,
+        "Esito non confermato. Per evitare un doppio invio, non riprovare qui; controlla le issue pubbliche.");
+      const [time, nonce, signature] = typeof req.body.challenge === "string" ? req.body.challenge.split(".") : [];
+      const age = Date.now() - Number(time);
+      const nonceKey = sign(config.secret, `used:${nonce || ""}`);
+      prune(bugNonces, Date.now());
+      if (!refPattern.test(nonce || "") || !(age >= 1100 && age <= 20 * 60_000) ||
+          !equal(signature, binding(req, time, nonce)) || bugNonces.has(nonceKey)) {
+        throw new HttpError(400, "Verifica antispam scaduta o invio troppo rapido. Ricarica e riprova.");
+      }
+      putBounded(bugNonces, nonceKey, { expires: Number(time) + 20 * 60_000 });
+      // Reserve before the remote POST so a concurrent retry cannot create a
+      // second issue. A lost/ambiguous response stays reserved until expiry.
+      putBounded(bugRequests, requestKey, { state: "pending", digest, expires: Date.now() + 24 * 60 * 60_000 });
+      try {
+        const result = await adapter.reportPublicBug(fields);
+        if (!Number.isInteger(result?.number) || result.number < 1 ||
+            !/^https:\/\/github\.com\/gatto178-studio\/gattolandia-community\/issues\/[1-9]\d*$/.test(result.issue) ||
+            !result.issue.endsWith(`/${result.number}`)) throw new Error("Unverifiable issue response");
+        const response = { issue: result.issue, number: result.number, simulated: config.local };
+        putBounded(bugRequests, requestKey, { state: "sent", digest, result: response, expires: Date.now() + 24 * 60 * 60_000 });
+        return res.status(201).json(response);
+      } catch (error) {
+        if (error?.kind === "failed") {
+          bugRequests.delete(requestKey);
+          throw new HttpError(502, "Non siamo riusciti a pubblicare la segnalazione. Puoi usare il modulo pubblico su GitHub.");
+        }
+        return res.status(502).json({
+          error: "Esito non confermato. Per evitare un doppio invio, non riprovare qui; controlla le issue pubbliche o usa il modulo GitHub.",
+          uncertain: true,
+        });
+      }
+    }
     const payload = JSON.stringify(fields);
     const digest = sign(config.secret, hash(payload));
     const actorKey = sign(config.secret, `idempotency:${req.clientIP}:${kind}:${key}`);
@@ -161,8 +229,8 @@ export function mountForms(app, config, db) {
           SELECT 1 FROM submissions WHERE kind=? AND digest=? AND created>?
         ) ON CONFLICT(idem) DO NOTHING`, id, kind, payload, digest, actorKey, now, kind, digest, now - day),
       ...targets[kind].map((target) => run(
-        "INSERT INTO deliveries(submission,target,next,state) SELECT id,?,?,? FROM submissions WHERE id=?",
-        target, now, needsReview ? "review" : "queued", id)),
+        "INSERT INTO deliveries(submission,target,next,state,note) SELECT id,?,?,?,? FROM submissions WHERE id=?",
+        target, now, "queued", "", id)),
     ]);
     if (!inserted.changes) {
       const current = await db.get(`SELECT id, digest FROM submissions

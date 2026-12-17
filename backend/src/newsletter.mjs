@@ -7,7 +7,7 @@ import { ensureRemoteResult, marker, RemoteError } from "./integrations.mjs";
 
 const day = 86400_000;
 const articlePattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const buttonText = { confirm: "Conferma ricezione", unsubscribe: "Disiscrivimi" };
+const buttonText = { confirm: "Conferma iscrizione", unsubscribe: "Disiscriviti" };
 
 const token = (generation, kind) => hash(`newsletter:${kind}:${generation}`);
 const url = (config, generation, kind) => `${config.api}/iscrizioni/${kind}/${token(generation, kind)}`;
@@ -35,13 +35,44 @@ async function liveArticles(db) {
   return live ? JSON.parse(live.catalog).map(({ doc }) => ({ slug: doc.slug, title: doc.title })) : [];
 }
 
-function contentFor(config, row, notice) {
+export function contentFor(config, row, notice) {
   const unsubscribe = row.generation ? url(config, row.generation, "unsubscribe") : config.api + "/iscrizioni/";
+  const markerText = marker(row.id);
   if (row.kind === "test") {
-    return `${marker(row.id)}\nGattolandia · messaggio di prova\nApri e conferma la ricezione per attivare gli aggiornamenti.\n${url(config, row.generation, "confirm")}\n\nDisiscrizione: ${unsubscribe}`;
+    return {
+      embeds: [{ title: "Conferma iscrizione", description: "Conferma dal pulsante qui sotto solo dopo aver ricevuto questo DM. Puoi disiscriverti in qualsiasi momento.",
+        color: 0x318e91, footer: { text: markerText } }],
+      components: [{ type: 1, components: [
+        { type: 2, style: 5, label: "Conferma iscrizione", url: url(config, row.generation, "confirm") },
+        { type: 2, style: 5, label: "Disiscriviti", url: unsubscribe },
+      ] }],
+      allowed_mentions: { parse: [], users: [], roles: [], replied_user: false },
+    };
   }
-  const link = notice.article ? `\n${config.local ? config.api + "/local/site" : publicOrigin}/diario/${notice.article}.html` : "";
-  return `${marker(row.id)}\n${row.kind === "preview" ? "PROVA · " : ""}${notice.title}\n\n${notice.body}${link}\n\nDisiscrizione: ${unsubscribe}`;
+  const components = [];
+  if (notice.article) {
+    const root = config.local ? config.api + "/local/site" : publicOrigin;
+    components.push({ type: 2, style: 5, label: "Leggi l’articolo", url: `${root}/diario/${notice.article}.html` });
+  }
+  if (row.kind === "announcement") components.push({ type: 2, style: 5, label: "Disiscriviti", url: unsubscribe });
+  return {
+    embeds: [{
+      title: clippedTitle(`${row.kind === "preview" ? "PROVA · " : ""}${notice.title}`),
+      description: String(notice.body).slice(0, 4096), color: 0x536d78,
+      footer: { text: markerText },
+    }],
+    ...(components.length ? { components: [{ type: 1, components }] } : {}),
+    allowed_mentions: { parse: [], users: [], roles: [], replied_user: false },
+  };
+}
+
+const clippedTitle = (value) => value.slice(0, 256);
+
+function previewFor(config, row, notice) {
+  const message = contentFor(config, row, notice);
+  const embed = message.embeds[0];
+  const actions = (message.components || []).flatMap((item) => item.components.map((button) => button.label));
+  return [embed.title, embed.description, ...actions.map((label) => `[${label}]`)].filter(Boolean).join("\n\n");
 }
 
 export function mountNewsletter(app, config, db, auth, express) {
@@ -54,7 +85,7 @@ export function mountNewsletter(app, config, db, auth, express) {
       '<p>Ambiente simulato. Usa solo dati di prova.</p><div class="studio-controls"><button class="studio-button" data-login="subscriber">Simula iscritto</button><button class="studio-button" data-login="blocked">Simula DM bloccato</button></div>' :
       '<a class="button outline" href="/auth/discord?scopo=aggiornamenti">Accedi con Discord</a>';
     res.type("html").send(document("Aggiornamenti via Discord", `${signIn}
-      <p>Ricevi solo gli annunci scelti dal team. Per iscriverti, richiedi il DM di prova e conferma di averlo ricevuto.</p>
+      <p>Ricevi solo gli annunci scelti dal team. Per iscriverti, richiedi il DM di prova e conferma di averlo ricevuto. Puoi revocare l’iscrizione da questa pagina o dal link negli annunci. <a href="${config.local ? "/privacy.html" : publicOrigin + "/privacy.html"}">Come trattiamo i dati</a>.</p>
       <section id="follower-actions" hidden>
       <label class="studio-check"><input id="opt-in" type="checkbox"> Desidero ricevere gli annunci di Gattolandia via DM.</label>
       <div class="studio-controls"><button type="button" class="button primary" id="test-dm" disabled>Mandami il DM di prova</button>
@@ -170,7 +201,7 @@ export function mountNewsletter(app, config, db, auth, express) {
     draftRequired(row);
     const recipients = await audience();
     res.json({ count: recipients.length, token: preparation(row, recipients),
-      preview: contentFor(config, { id: "anteprima", kind: "announcement" }, row) });
+      preview: previewFor(config, { id: "anteprima", kind: "preview" }, row) });
   });
   app.post(route + "/:id/send", ...mutations, async (req, res) => {
     const row = await get(req.params.id);
@@ -229,6 +260,10 @@ export async function makeNoticeWorker(config, db, adapter) {
       const remote = ensureRemoteResult(await adapter.sendDM(dest, row.id, contentFor(config, row, notice)));
       await record("accepted", 0, remote);
     } catch (error) {
+      if (error?.service === "Discord") {
+        console.warn(JSON.stringify({ event: "discord_notice", destination: "subscriber-dm", reference: row.id,
+          http: error.httpStatus || 0, code: error.discordCode, kind: error.kind }));
+      }
       if (row.attempts >= 6) return record("error");
       if (row.state === "uncertain" || error.kind === "uncertain") return record("uncertain", delay);
       if (error.kind === "retry") return record("queued", Math.max(delay, error.delay));

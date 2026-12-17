@@ -14,6 +14,7 @@ import { networkAdapter, simulation } from "./integrations.mjs";
 import { mountAccess, seedEditors } from "./access.mjs";
 import { mountNewsletter, makeNoticeWorker } from "./newsletter.mjs";
 import { makeQueue } from "./queue.mjs";
+import { createGatewayPresence } from "./gateway.mjs";
 
 const studioFiles = new URL("../admin/", import.meta.url);
 
@@ -32,6 +33,7 @@ export async function createService(config, hooks) {
   await seedEditors(db, config);
   const auth = security(config, db);
   const adapter = config.local ? simulation(db, hooks) : networkAdapter(config);
+  const gatewayPresence = config.local ? null : createGatewayPresence(config);
   const app = express();
   app.disable("x-powered-by");
   app.use((req, res, next) => {
@@ -47,12 +49,13 @@ export async function createService(config, hooks) {
     });
     next();
   });
+  app.use("/api/forms/bug", express.json({ limit: "8kb" }));
   app.use(express.json({ limit: "150kb" }));
   app.get("/healthz", (_req, res) => res.json({ ok: true, simulated: config.local }));
   auth.mount(app);
   mountAccess(app, config, db, auth);
   mountNewsletter(app, config, db, auth, express);
-  mountForms(app, config, db);
+  mountForms(app, config, db, adapter);
   const latestSnapshot = await mountStudio(app, config, db, auth);
 
   app.get("/studio/css/site.css", async (_req, res) => res.type("css").send(await readFile(new URL("assets/css/site.css", siteRoot))));
@@ -65,6 +68,7 @@ export async function createService(config, hooks) {
     res.type("font/ttf").send(await readFile(new URL("assets/fonts/" + name, siteRoot)));
   });
   app.get("/studio/admin.js", auth.session, async (_req, res) => res.type("js").send(await readFile(new URL("admin.js", studioFiles))));
+  app.get("/studio/response.mjs", auth.session, async (_req, res) => res.type("js").send(await readFile(new URL("response.mjs", studioFiles))));
   app.get("/studio/follower.js", async (_req, res) => res.type("js").send(await readFile(new URL("follower.js", studioFiles))));
   app.get("/studio/owner.js", auth.session, auth.owner, async (_req, res) => res.type("js").send(await readFile(new URL("owner.js", studioFiles))));
   app.get("/studio/login.js", async (_req, res) => {
@@ -124,7 +128,7 @@ export async function createService(config, hooks) {
     return res.status(500).json({ error: "Errore interno. Riprova più tardi." });
   });
   const queue = await makeQueue(config, db, adapter, await makeNoticeWorker(config, db, adapter));
-  return { app, db, queue, async close() { await queue.close(); await db.close(); } };
+  return { app, db, queue, async close() { await queue.close(); await gatewayPresence?.close(); await db.close(); } };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url).toLowerCase() === process.argv[1].toLowerCase()) {

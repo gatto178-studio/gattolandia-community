@@ -9,7 +9,11 @@ import sharp from "sharp";
 import { localConfig, localActors, publicOrigin } from "../src/config.mjs";
 import { createService } from "../src/server.mjs";
 import { publicFiles } from "../src/content.mjs";
-import { RemoteError, issueFor } from "../src/integrations.mjs";
+import { RemoteError, issueFor, messageFor, networkAdapter, publicBugIssue } from "../src/integrations.mjs";
+import { contentFor } from "../src/newsletter.mjs";
+import { responseData } from "../admin/response.mjs";
+import { createGatewayPresence } from "../src/gateway.mjs";
+import { recordSnapshotReport } from "../src/studio.mjs";
 
 const work = resolve(process.env.GATTO_TEST_WORK || "data/community-verifications");
 await mkdir(work, { recursive: true });
@@ -63,6 +67,7 @@ test("NAS locale e snapshot statici", async (t) => {
   let pendingRestart = false;
   let interrupted = false;
   let issueRetry = true;
+  let suggestionDiscordRetry = true;
   const hooks = {
     release: () => failRelease ? "error" : "online",
     beforeDelivery(job) {
@@ -70,6 +75,10 @@ test("NAS locale e snapshot statici", async (t) => {
       if (job.target === "issue" && issueRetry) {
         issueRetry = false;
         throw new RemoteError("retry", "GitHub di prova temporaneamente indisponibile.");
+      }
+      if (job.kind === "suggestion" && job.target === "discord" && suggestionDiscordRetry) {
+        suggestionDiscordRetry = false;
+        throw new RemoteError("retry", "Discord di prova temporaneamente indisponibile.");
       }
     },
     afterDelivery(job) {
@@ -93,6 +102,8 @@ test("NAS locale e snapshot statici", async (t) => {
     const anon = api(service);
     assert.equal((await anon("/admin/")).status, 302);
     assert.equal((await anon("/api/studio/drafts")).status, 401);
+    assert.equal((await anon("/studio/response.mjs")).status, 401);
+    assert.equal((await owner("/studio/response.mjs")).status, 200);
     assert.equal((await anon("/auth/local", { method: "POST", data: { actor: "other" } })).status, 403);
     assert.equal((await owner("/api/studio/drafts", { method: "POST", headers: { Origin: "https://example.invalid" } })).status, 403);
     assert.equal((await owner("/api/studio/drafts", { method: "POST", headers: { "X-CSRF-Token": "bad" } })).status, 403);
@@ -266,17 +277,57 @@ test("NAS locale e snapshot statici", async (t) => {
       const row = await service.db.get("SELECT state,attempts FROM deliveries WHERE submission=? AND target='issue'", suggestion);
       return row?.state === "sent" && row.attempts >= 2;
     }, "retry issue di prova");
+    await eventually(async () => {
+      const row = await service.db.get("SELECT state,attempts FROM deliveries WHERE submission=? AND target='discord'", suggestion);
+      return row?.state === "queued" && row.attempts === 1;
+    }, "canale suggerimento in retry");
+    const issueBeforeRestart = await service.db.get("SELECT attempts,remote FROM deliveries WHERE submission=? AND target='issue'", suggestion);
+    assert.match(issueBeforeRestart.remote, /^https:\/\/github\.com\/gatto178-studio\/gattolandia\/issues\/\d+$/);
+    await service.queue.close();
+    await service.stop();
+    service = await start(config, hooks);
+    owner = api(service, ownerSession);
+    await eventually(async () => (await service.db.get("SELECT state FROM deliveries WHERE submission=? AND target='discord'", suggestion))?.state === "sent", "canale suggerimento");
+    const suggestionRows = await service.db.all("SELECT target,attempts,state FROM deliveries WHERE submission=?", suggestion);
+    assert.deepEqual(suggestionRows.map(({ target }) => target).sort(), ["discord", "issue"]);
+    assert.equal(suggestionRows.find(({ target }) => target === "discord").attempts, 2);
+    assert.equal(suggestionRows.find(({ target }) => target === "issue").attempts, issueBeforeRestart.attempts);
     const discord = await service.db.get("SELECT state FROM deliveries WHERE submission=? AND target='discord'", application);
     assert.equal(discord.state, "sent");
     const outputs = await service.db.all("SELECT * FROM simulated WHERE key NOT LIKE 'pages:%'");
     assert.equal(outputs.length, 3);
-    const issue = outputs.find((row) => row.key === suggestion + ":issue").result;
-    assert.match(issue, /Firma: Nome di prova/);
+    const issue = JSON.parse(outputs.find((row) => row.key === suggestion + ":issue").result).content;
+    assert.match(issue.body, /Firma: Nome di prova/);
     const unsigned = issueFor({ submission: "fittizio", payload: { title: "Anonimo", text: "Test anonimo" } });
     assert.doesNotMatch(unsigned.body, /Firma:/);
-    assert.doesNotMatch(issue, /@everyone|https:\/\/example\.invalid/);
-    assert.doesNotMatch(issue, /@everyone|https:\/\/example\.invalid|<script>|test_github|test_discord/);
+    assert.doesNotMatch(JSON.stringify(issue), /@everyone|https:\/\/example\.invalid/);
+    assert.doesNotMatch(JSON.stringify(issue), /@everyone|https:\/\/example\.invalid|<script>|test_github|test_discord/);
     assert.deepEqual((await api(service)("/local/export.zip")).value, firstArchive);
+  });
+
+  await t.test("una nuova release conserva l’articolo già online", async () => {
+    failRelease = false;
+    const created = await owner("/api/studio/drafts", { method: "POST" });
+    const path = "/api/studio/drafts/" + created.value.id;
+    const written = await owner(path, { method: "PUT", data: {
+      version: created.value.version,
+      doc: { ...draft.doc, title: "Seconda fixture di prova", slug: "seconda-fixture", slots: [] },
+    } });
+    assert.equal(written.status, 200);
+    const prepared = await owner(path + "/prepare", { method: "POST" });
+    assert.deepEqual(prepared.value.errors, []);
+    const released = await owner(path + "/publish", { method: "POST", data: { ...prepared.value, confirm: true } });
+    assert.equal(released.status, 202);
+    await eventually(async () => (await service.db.get("SELECT status FROM releases WHERE id=?", released.value.id)).status === "online", "seconda release");
+    const files = unzipSync((await api(service)("/local/export.zip")).value);
+    const first = unzipSync(firstArchive);
+    assert.deepEqual(files["diario/fixture-immaginaria.html"], first["diario/fixture-immaginaria.html"]);
+    assert.deepEqual(files[`assets/diario/${cover.id}.webp`], first[`assets/diario/${cover.id}.webp`]);
+    assert.match(Buffer.from(files["diario.html"]).toString(), /diario\/seconda-fixture.html/);
+    const sitemap = Buffer.from(files["sitemap.xml"]).toString();
+    for (const slug of ["fixture-immaginaria", "seconda-fixture"]) {
+      assert.ok(sitemap.includes(`https://gattolandia.gattogamer178.it/diario/${slug}.html`));
+    }
   });
 });
 
@@ -318,14 +369,15 @@ test("stato pubblico e moduli separati, con origine esatta", async () => {
   } finally { await service.stop(); }
 });
 
-test("bug vetrina: validazione, moderazione del riferimento e riconciliazione", async () => {
+test("bug vetrina: invio diretto simulato senza SQLite e senza retry ambiguo", async () => {
   const data = await mkdtemp(join(work, "public-bug-"));
-  let attempts = 0;
-  const service = await start(localConfig({ data, collect: false, newsletter: false, publish: false, tick: 40 }), {
-    afterDelivery(job) {
-      if (job.kind !== "bug") return;
-      attempts++;
-      throw new RemoteError("uncertain", "Risposta simulata persa.");
+  let issueCreates = 0;
+  const service = await start(localConfig({ data, collect: true, newsletter: false, publish: false, tick: 40 }), {
+    async publicBug(fields) {
+      issueCreates++;
+      if (fields.problem.includes("risposta incerta")) throw new RemoteError("uncertain", "simulazione");
+      if (fields.problem.includes("rifiuto simulato")) throw new RemoteError("failed", "simulazione");
+      return { number: 41, issue: "https://github.com/gatto178-studio/gattolandia-community/issues/41" };
     },
   });
   const path = "/api/forms/bug";
@@ -334,35 +386,85 @@ test("bug vetrina: validazione, moderazione del riferimento e riconciliazione", 
     device: "Telefono di prova", os: "Sistema fittizio", browser: "Browser fittizio", publicAcknowledged: true };
   const client = api(service);
   try {
+    const oldPayload = JSON.stringify({ fixture: "legacy row retained; never deliver from the new public path" });
+    await service.db.run("INSERT INTO submissions(id,kind,payload,digest,idem,created) VALUES(?,?,?,?,?,?)",
+      "legacy-bug-test", "bug", oldPayload, "fixture-digest", "fixture-idem", Date.now());
+    await service.db.run("INSERT INTO deliveries(submission,target,state,next) VALUES(?,?,?,?)",
+      "legacy-bug-test", "public-issue", "queued", Date.now());
     const { challenge } = (await client(path)).value;
     const send = (values, anti = challenge, key = randomUUID()) => client(path, {
       method: "POST", headers: { "Idempotency-Key": key }, data: { fields: values, website: "", challenge: anti },
     });
     for (const invalid of [{ publicAcknowledged: false }, { page: "https://example.invalid/" },
       { page: "/roadmap.html?private=1" }, { problem: "Menzione @everyone con recapito." },
-      { visual: "https://example.invalid/video" }]) {
+      { visual: "Riferimento video" }]) {
       assert.equal((await send({ ...fields, ...invalid })).status, 400);
     }
+    assert.equal((await send({ ...fields, problem: "x".repeat(9000) })).status, 413);
     await pause(1250);
     const key = randomUUID();
     const result = await send(fields, challenge, key);
-    assert.equal(result.status, 202);
-    assert.equal((await send(fields, challenge, key)).value.reference, result.value.reference);
-    const row = await eventually(async () => {
-      const job = await service.db.get("SELECT * FROM deliveries WHERE submission=?", result.value.reference);
-      return job?.state === "sent" && job;
-    }, "riconciliazione bug pubblico");
-    assert.equal(row.target, "public-issue");
-    assert.equal(attempts, 1);
-    const fake = await service.db.get("SELECT result FROM simulated WHERE key=?", result.value.reference + ":public-issue");
-    assert.match(JSON.parse(fake.result).content.body, /## Passaggi/);
-    const next = (await client(path)).value.challenge;
+    assert.equal(result.status, 201);
+    assert.deepEqual(result.value, { issue: "https://github.com/gatto178-studio/gattolandia-community/issues/41", number: 41, simulated: true });
+    assert.equal((await send(fields, challenge, key)).status, 200);
+    assert.equal(issueCreates, 1);
+
+    const rejectedKey = randomUUID();
+    const rejectedChallenge = (await client(path)).value.challenge;
     await pause(1250);
-    const held = await send({ ...fields, visual: "Video del menu" }, next);
-    assert.equal(held.status, 202);
-    assert.equal((await service.db.get("SELECT state FROM deliveries WHERE submission=?", held.value.reference)).state, "review");
-    assert.equal(await service.db.get("SELECT result FROM simulated WHERE key=?", held.value.reference + ":public-issue"), undefined);
+    const rejected = await send({ ...fields, problem: "rifiuto simulato dal servizio" }, rejectedChallenge, rejectedKey);
+    assert.equal(rejected.status, 502);
+    assert.equal(rejected.value.uncertain, undefined);
+
+    const uncertainKey = randomUUID();
+    const uncertainChallenge = (await client(path)).value.challenge;
+    await pause(1250);
+    const uncertain = await send({ ...fields, problem: "risposta incerta dal servizio" }, uncertainChallenge, uncertainKey);
+    assert.equal(uncertain.status, 502);
+    assert.equal(uncertain.value.uncertain, true);
+    assert.equal((await send({ ...fields, problem: "risposta incerta dal servizio" }, challenge, uncertainKey)).status, 409);
+    assert.equal(issueCreates, 3);
+
+    assert.equal((await service.db.get("SELECT count(*) AS n FROM submissions WHERE kind='bug'")).n, 1);
+    assert.equal((await service.db.get("SELECT count(*) AS n FROM deliveries WHERE submission='legacy-bug-test' AND state='queued'")).n, 1);
+    assert.equal((await service.db.get("SELECT payload FROM submissions WHERE id='legacy-bug-test'")).payload, oldPayload);
+    assert.equal((await service.db.get("SELECT count(*) AS n FROM simulated")).n, 0);
   } finally { await service.stop(); }
+});
+
+test("adapter bug: solo Issues della repo pubblica fissa e POST singolo", async () => {
+  let calls = 0;
+  const adapter = networkAdapter({
+    github: { issuesRepo: "gatto178-studio/gattolandia" },
+    env: { GITHUB_PUBLIC_BUG_TOKEN: "mock-public-bug-token" },
+  }, async (url, options) => {
+    calls++;
+    assert.equal(url, "https://api.github.com/repos/gatto178-studio/gattolandia-community/issues");
+    assert.equal(options.method, "POST");
+    assert.equal(options.headers.Authorization, "Bearer mock-public-bug-token");
+    const body = JSON.parse(options.body);
+    assert.equal(body.title, "[Bug sito] /collabora.html");
+    assert.match(body.body, /Problema/);
+    assert.doesNotMatch(body.body, /@everyone|https?:|example\.invalid/);
+    return new Response(JSON.stringify({ number: 73, html_url: "https://github.com/gatto178-studio/gattolandia-community/issues/73" }), {
+      status: 201, headers: { "Content-Type": "application/json" },
+    });
+  });
+  const fields = { page: "/collabora.html", problem: "La navigazione resta aperta dopo Escape.",
+    expected: "Il menu si chiude.", steps: "Aprire il menu e premere Escape.",
+    device: "telefono di test", os: "sistema di test", browser: "browser di test" };
+  const issue = await adapter.reportPublicBug(fields);
+  assert.deepEqual(issue, { number: 73, issue: "https://github.com/gatto178-studio/gattolandia-community/issues/73" });
+  assert.equal(calls, 1);
+  assert.equal(publicBugIssue(fields).title, "[Bug sito] /collabora.html");
+
+  let failedCalls = 0;
+  const uncertain = networkAdapter({ env: { GITHUB_PUBLIC_BUG_TOKEN: "mock-public-bug-token" } }, async () => {
+    failedCalls++;
+    throw new TypeError("simulated timeout");
+  });
+  await assert.rejects(uncertain.reportPublicBug(fields), (error) => error instanceof RemoteError && error.kind === "uncertain");
+  assert.equal(failedCalls, 1);
 });
 
 test("accessi Studio e annunci con consenso verificato", async (t) => {
@@ -373,15 +475,17 @@ test("accessi Studio e annunci con consenso verificato", async (t) => {
   let attempted = 0;
   let service = await start(config, {
     beforeNotice({ content }) {
-      if (!content.includes("Annuncio fittizio")) return;
+      const text = JSON.stringify(content);
+      if (!text.includes("Annuncio fittizio")) return;
       attempted++;
-      if (retry && !content.includes("PROVA")) {
+      if (retry && !text.includes("PROVA")) {
         retry = false;
         throw new RemoteError("retry", "Riprova fittizia.", 5);
       }
     },
     afterNotice({ content }) {
-      if (ambiguous && content.includes("Annuncio fittizio") && !content.includes("PROVA")) {
+      const text = JSON.stringify(content);
+      if (ambiguous && text.includes("Annuncio fittizio") && !text.includes("PROVA")) {
         ambiguous = false;
         throw new RemoteError("uncertain", "Esito di prova ambiguo.");
       }
@@ -446,7 +550,8 @@ test("accessi Studio e annunci con consenso verificato", async (t) => {
     }
     const job = await service.db.get("SELECT id FROM notice_jobs WHERE kind='test' AND actor=?", localActors.other);
     const fakeDM = await service.db.get("SELECT result FROM simulated WHERE key=?", "notice:" + job.id);
-    unsubscribe = new URL(JSON.parse(fakeDM.result).content.match(/http[^\s]+\/unsubscribe\/[a-f0-9]+/)[0]).pathname;
+    unsubscribe = new URL(JSON.parse(fakeDM.result).content.components[0].components
+      .find((button) => button.label === "Disiscriviti").url).pathname;
     assert.equal((await anon(unsubscribe)).status, 200);
     assert.equal((await state(second)).state, "active");
   });
@@ -476,4 +581,116 @@ test("accessi Studio e annunci con consenso verificato", async (t) => {
     service = await start(config);
     assert.equal((await api(service)("/auth/local", { method: "POST", data: { actor: "editor" } })).status, 403);
   });
+});
+
+test("messaggi Discord sono embed sicuri e linkati", () => {
+  const application = { kind: "application", target: "discord", submission: "riferimento-finto",
+    payload: { discord: "utente", github: "profilo", interest: "Test", agent: "Codex", motivation: "Motivazione @everyone" } };
+  const channel = messageFor(application);
+  const dm = messageFor({ ...application, target: "dm" });
+  const suggestion = messageFor({ kind: "suggestion", target: "discord", submission: "suggerimento-finto",
+    issueNumber: 123, issueUrl: "https://github.com/gatto178-studio/gattolandia/issues/123",
+    payload: { title: "Titolo", text: "Test @everyone", nickname: "Nick" } });
+  for (const payload of [channel, dm, suggestion]) {
+    assert.equal(payload.allowed_mentions.parse.length, 0);
+    assert.equal(payload.embeds.length, 1);
+    assert.ok(payload.embeds[0].color);
+  }
+  assert.match(JSON.stringify(channel), /Motivazione @everyone/);
+  assert.doesNotMatch(JSON.stringify(dm), /Motivazione|@everyone/);
+  assert.equal(suggestion.components[0].components[0].label, "Apri issue #123");
+  assert.equal(suggestion.components[0].components[0].url, "https://github.com/gatto178-studio/gattolandia/issues/123");
+  const notice = contentFor({ api: "https://api.example.invalid" }, { kind: "test", id: "notice-finta", generation: "generazione-finta" }, {});
+  assert.deepEqual(notice.components[0].components.map(({ label }) => label), ["Conferma iscrizione", "Disiscriviti"]);
+  assert.ok(notice.components[0].components.every(({ url }) => url.startsWith("https://api.example.invalid/")));
+  assert.doesNotMatch(JSON.stringify(notice.embeds), /https:\/\//);
+  assert.equal(notice.allowed_mentions.parse.length, 0);
+});
+
+test("l’adapter HTTP Discord invia embed per canale, DM candidatura e issue suggerimento", async () => {
+  const calls = [];
+  const adapter = networkAdapter({ ids: { guild: "123456789012345678" }, env: { DISCORD_BOT_TOKEN: "fixture-token" } }, {
+    fetchImpl: async (url, options) => {
+      calls.push({ url, options, body: JSON.parse(options.body) });
+      return new Response(JSON.stringify({ id: "messaggio-finto" }), { status: 200, headers: { "Content-Type": "application/json" } });
+    },
+  });
+  const common = { submission: "a6374609-d2d3-477f-a5ff-dcddade3482c", payload: { discord: "utente", github: "profilo", interest: "Test",
+    agent: "Codex", motivation: "Motivazione" } };
+  assert.equal(await adapter.deliver({ ...common, kind: "application", target: "discord", dest: "canale-finto" }), "messaggio-finto");
+  assert.equal(await adapter.deliver({ ...common, kind: "application", target: "dm", dest: "dm-finto" }), "messaggio-finto");
+  assert.equal(await adapter.deliver({ submission: "suggerimento-finto", kind: "suggestion", target: "discord", dest: "canale-finto",
+    issueNumber: 123, issueUrl: "https://github.com/gatto178-studio/gattolandia/issues/123",
+    payload: { title: "Titolo", text: "Test", nickname: "" } }), "messaggio-finto");
+  assert.equal(calls.length, 3);
+  for (const { body } of calls) {
+    assert.equal(body.embeds.length, 1);
+    assert.deepEqual(body.allowed_mentions.parse, []);
+  }
+  assert.match(JSON.stringify(calls[1].body), /a6374609-d2d3-477f-a5ff-dcddade3482c/);
+  assert.doesNotMatch(JSON.stringify(calls[1].body), /Motivazione/);
+  assert.equal(calls[2].body.components[0].components[0].url, "https://github.com/gatto178-studio/gattolandia/issues/123");
+});
+
+test("Studio tratta 202 Accepted, 204 e risposte non JSON senza errore di parsing", async () => {
+  assert.deepEqual(await responseData(new Response("Accepted", { status: 202 })), { message: "Accepted" });
+  assert.equal(await responseData(new Response(null, { status: 204 })), undefined);
+  assert.deepEqual(await responseData(new Response("not json", { status: 200, headers: { "Content-Type": "application/json" } })),
+    { error: "Il servizio ha restituito una risposta non valida." });
+  assert.deepEqual(await responseData(new Response("Rejected", { status: 403 })),
+    { error: "Il servizio non ha completato la richiesta." });
+});
+
+test("Gateway opzionale usa intent minimi, presenza dopo READY e chiusura ordinata", async () => {
+  class FakeWebSocket {
+    static OPEN = 1;
+    static CLOSING = 2;
+    static CLOSED = 3;
+    readyState = FakeWebSocket.OPEN;
+    listeners = new Map();
+    sent = [];
+    constructor(url) { this.url = url; FakeWebSocket.instances.push(this); }
+    addEventListener(type, fn) { this.listeners.set(type, [...(this.listeners.get(type) || []), fn]); }
+    send(value) { this.sent.push(JSON.parse(value)); }
+    emit(type, value = {}) { for (const fn of this.listeners.get(type) || []) fn(value); }
+    close(code = 1000) { this.readyState = FakeWebSocket.CLOSED; this.emit("close", { code }); }
+  }
+  FakeWebSocket.instances = [];
+  const disabled = createGatewayPresence({ local: true, gatewayPresence: true, env: {} }, { WebSocketClass: FakeWebSocket });
+  assert.equal(FakeWebSocket.instances.length, 0);
+  await disabled.close();
+  const unavailable = createGatewayPresence({ local: false, gatewayPresence: true, env: { DISCORD_BOT_TOKEN: "fixture-token" } },
+    { WebSocketClass: null });
+  await unavailable.close();
+  const service = createGatewayPresence({ local: false, gatewayPresence: true, env: { DISCORD_BOT_TOKEN: "fixture-token" } },
+    { WebSocketClass: FakeWebSocket });
+  const socket = FakeWebSocket.instances[0];
+  assert.match(socket.url, /^wss:\/\/gateway\.discord\.gg/);
+  socket.emit("message", { data: JSON.stringify({ op: 10, d: { heartbeat_interval: 60000 } }) });
+  assert.equal(socket.sent[0].op, 2);
+  assert.equal(socket.sent[0].d.intents, 0);
+  socket.emit("message", { data: JSON.stringify({ op: 0, t: "READY", s: 7, d: { session_id: "session-fixture", resume_gateway_url: "wss://resume.discord.gg" } }) });
+  assert.equal(socket.sent.at(-1).op, 3);
+  assert.equal(socket.sent.at(-1).d.status, "online");
+  await service.close();
+  assert.equal(socket.readyState, FakeWebSocket.CLOSED);
+});
+
+test("il runner può segnalare un errore senza digest, ma non può marcare Online senza digest corretto", async () => {
+  const digest = "a".repeat(64);
+  const calls = [];
+  let state = "pending";
+  const db = {
+    async get() { return { status: state, digest }; },
+    async run(_sql, status, _time, note) { calls.push({ status, note }); state = status; },
+  };
+  const id = randomUUID();
+  await recordSnapshotReport(db, id, { result: "error" });
+  assert.equal(state, "error");
+  assert.equal(calls[0].status, "error");
+  await assert.rejects(recordSnapshotReport(db, id, { result: "online" }), (error) => error.status === 400);
+  state = "pending";
+  await assert.rejects(recordSnapshotReport(db, id, { result: "online", digest: "b".repeat(64) }), (error) => error.status === 409);
+  await recordSnapshotReport(db, id, { result: "online", digest });
+  assert.equal(state, "online");
 });
