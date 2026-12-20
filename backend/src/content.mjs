@@ -177,8 +177,10 @@ function articlePage(template, article, media) {
   $('meta[property="og:type"]').attr("content", "article");
   $('meta[property="og:url"]').attr("content", canonical);
   $('link[rel="canonical"]').attr("href", canonical);
-  $('meta[property="og:image"]').attr("content", `${publicOrigin}/assets/diario/${doc.cover.id}.webp`);
-  $('meta[property="og:image:alt"]').attr("content", doc.cover.alt);
+  if (doc.cover) {
+    $('meta[property="og:image"]').attr("content", `${publicOrigin}/assets/diario/${doc.cover.id}.webp`);
+    $('meta[property="og:image:alt"]').attr("content", doc.cover.alt);
+  }
   $("header, footer, head").find("[href], [src]").each((_, element) => {
     const link = $(element);
     for (const attr of ["href", "src"]) {
@@ -243,10 +245,12 @@ export async function makeSnapshot({ source, catalog, gallery = [], getMedia, pr
     if (path === "segui.html") {
       const [latest] = order;
       if (latest) {
-        $("[data-latest-update]").html(`<p>${when(latest.date)}</p><h3>${escape(latest.doc.title)}</h3>
+        const href = `diario/${latest.doc.slug}.html`;
+        $("[data-latest-update]").html(`<article class="latest-update-card">
+          ${latest.doc.cover ? `<a class="update-cover" href="diario/${latest.doc.slug}.html">${figure(latest.doc.cover, localAsset, media, false, false)}</a>` : ""}
+          <div class="latest-update-copy"><p>${when(latest.date)}</p><h3>${escape(latest.doc.title)}</h3>
           <p>${escape(latest.doc.summary)}</p>
-          <a class="text-link" href="diario/${latest.doc.slug}.html">Leggi l’articolo</a>
-          <p><a href="roadmap.html#focus">Prossima verifica</a></p>`);
+          <a class="text-link" href="${href}">Leggi l’articolo</a></div></article>`);
       } else {
         const focus = load(source.templates.get("roadmap.html"))("[data-weekly]").first();
         focus.find(".eyebrow").remove();
@@ -257,14 +261,19 @@ export async function makeSnapshot({ source, catalog, gallery = [], getMedia, pr
     }
     if (path === "diario.html" && order.length) {
       const [latest] = order;
+      const archive = order.slice(1);
       $("[data-diary]").html(`<article class="diary-feature">
-        ${figure(latest.doc.cover, localAsset, media, false, false)}
+        ${latest.doc.cover ? figure(latest.doc.cover, localAsset, media, false, false) : ""}
         <div class="prose"><p class="eyebrow">Ultimo articolo</p>${when(latest.date)}
         <h2>${escape(latest.doc.title)}</h2><p>${escape(latest.doc.summary)}</p>
         <a class="button primary" href="diario/${latest.doc.slug}.html">Leggi l’articolo <span aria-hidden="true">→</span></a>
         </div></article>
-        <section class="diary-archive" aria-labelledby="archivio"><h2 id="archivio">Dal diario</h2><ol>${order.map((article) =>
-          `<li>${when(article.date)}<a href="diario/${article.doc.slug}.html">${escape(article.doc.title)}</a></li>`).join("")}</ol></section>`);
+        ${archive.length ? `<section class="diary-archive" aria-labelledby="archivio"><h2 id="archivio">Archivio</h2><ol>${archive.map((article) =>
+          `<li><article class="diary-card">
+            ${article.doc.cover ? `<a class="diary-card-cover" href="diario/${article.doc.slug}.html">${figure(article.doc.cover, localAsset, media, true, false)}</a>` : ""}
+            <div class="diary-card-copy">${when(article.date)}<h3><a href="diario/${article.doc.slug}.html">${escape(article.doc.title)}</a></h3>
+            <p>${escape(article.doc.summary)}</p><a class="text-link" href="diario/${article.doc.slug}.html">Leggi l’articolo</a></div>
+          </article></li>`).join("")}</ol></section>` : ""}`);
     }
     for (const slot of source.slots.filter((slot) => slot.page === path)) {
       const item = order.find((article) => article.doc.slots.includes(slot.key));
