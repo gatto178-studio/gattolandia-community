@@ -488,17 +488,22 @@ figcaption { color: var(--muted); font-size: .79rem; }
 .diary-ridge { opacity: .8; }
 .diary-empty { border-top: 1px solid var(--gold-line); padding-block: 1.65rem; }
 .diary-feature { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); align-items: center; gap: var(--gap); }
-.diary-feature > .diary-cover { width: 100%; }
-.diary-feature > .diary-cover img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; object-position: center; border: 1px solid var(--gold-line); }
+.diary-feature-media { min-width: 0; }
+.diary-feature-media > .diary-cover { display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: .45rem; width: 100%; aspect-ratio: 16 / 9; margin: 0; }
+.diary-feature-media > .diary-cover img { display: block; width: 100%; height: 100%; min-height: 0; aspect-ratio: auto; object-fit: contain; object-position: center; background: var(--deep); border: 1px solid var(--gold-line); }
 .diary-feature figcaption { margin-top: .45rem; }
 .diary-feature > .prose { padding-block: .6rem; }
 .diary-archive { border-top: 1px solid var(--line); margin-block-start: var(--section); padding-block-start: 1.5rem; }
 .diary-archive h2 { margin-block-end: 1rem; }
-.diary-archive ol { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: var(--gap); margin: 0; padding: 0; list-style: none; }
+.diary-archive ol { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); margin: 0; padding: 0; list-style: none; }
 .diary-archive li { min-width: 0; border-top: 1px solid var(--gold-line); padding-block: .75rem; }
-.diary-card { display: grid; gap: .75rem; }
+.diary-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; align-items: start; }
 .diary-card-cover, .update-cover { display: block; }
-.diary-card-cover .diary-cover img, .update-cover .diary-cover img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; object-position: center; border: 1px solid var(--gold-line); }
+.diary-card.has-cover { grid-template-columns: minmax(0, 12rem) minmax(0, 1fr); }
+.diary-card-cover { width: 100%; max-width: 13rem; }
+.diary-card-cover .diary-cover { display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: .35rem; width: 100%; aspect-ratio: 16 / 9; margin: 0; }
+.diary-card-cover .diary-cover img { display: block; width: 100%; height: 100%; min-height: 0; aspect-ratio: auto; object-fit: contain; object-position: center; background: var(--deep); border: 1px solid var(--gold-line); }
+.update-cover .diary-cover img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; object-position: center; border: 1px solid var(--gold-line); }
 .diary-card-copy { display: grid; align-content: start; gap: .45rem; }
 .diary-card-copy h3 { font-size: 1.2rem; }
 .diary-card-copy h3 a { text-decoration: none; }
@@ -538,6 +543,8 @@ figcaption { color: var(--muted); font-size: .79rem; }
 
 @media (max-width: 42rem) {
   .diary-feature { grid-template-columns: minmax(0, 1fr); }
+  .diary-card.has-cover { grid-template-columns: minmax(0, 1fr); }
+  .diary-card-cover { width: min(100%, 13rem); }
   .updates-diary { grid-template-columns: minmax(0, 1fr); }
   .journal-illustration { min-height: 6rem; }
   .journal-book { width: 3.2rem; height: 4rem; }

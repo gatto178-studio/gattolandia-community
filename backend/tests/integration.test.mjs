@@ -83,6 +83,45 @@ test("Diario e Aggiornamenti usano il catalogo pubblicato ordinato, senza duplic
   }
 });
 
+test("Le copertine del Diario hanno un riquadro largo e l'Archivio resta compatto", async () => {
+  const source = await readTemplates();
+  const portraitBytes = await sharp({ create: { width: 600, height: 900, channels: 3, background: "#456" } }).webp().toBuffer();
+  const landscapeBytes = await sharp({ create: { width: 1600, height: 900, channels: 3, background: "#234" } }).webp().toBuffer();
+  const mediaRecords = new Map();
+  const makeArticle = ({ title, slug, date, orientation = "landscape" }) => {
+    const dimensions = orientation === "portrait" ? { width: 600, height: 900 } : { width: 1600, height: 900 };
+    const bytes = orientation === "portrait" ? portraitBytes : landscapeBytes;
+    const cover = orientation === "none" ? null : { id: randomUUID(), alt: `${title}: media di prova`, caption: "Media di prova", width: "full", align: "center" };
+    if (cover) mediaRecords.set(cover.id, { record: dimensions, bytes });
+    return { testOnly: false, date, doc: { title, slug, summary: `Sintesi di ${title}.`, author: "Autore approvato", cover,
+      slots: [], sections: [{ type: "markdown", body: "Contenuto di prova." }] } };
+  };
+  const result = await makeSnapshot({
+    source,
+    catalog: [
+      makeArticle({ title: "Copertina verticale", slug: "copertina-verticale", date: 100, orientation: "portrait" }),
+      makeArticle({ title: "Senza copertina", slug: "senza-copertina", date: 200, orientation: "none" }),
+      makeArticle({ title: "Copertina orizzontale", slug: "copertina-orizzontale", date: 300, orientation: "landscape" }),
+    ],
+    getMedia: async (id) => mediaRecords.get(id),
+    local: false,
+  });
+  const html = Buffer.from(result.members["diario.html"]).toString("utf8");
+  const updates = Buffer.from(result.members["segui.html"]).toString("utf8");
+  const css = Buffer.from(result.members["assets/css/site.css"]).toString("utf8");
+
+  assert.match(html, /class="diary-feature-media"[\s\S]*width="1600" height="900"/);
+  assert.match(html, /class="diary-card has-cover"[\s\S]*width="600" height="900"/);
+  assert.match(html, /<article class="diary-card">\s*<div class="diary-card-copy">[\s\S]*Senza copertina/,
+    "l'articolo senza copertina occupa la colonna testuale senza uno slot immagine vuoto");
+  assert.match(updates, /class="update-cover"[\s\S]*width="1600" height="900"/);
+  assert.match(css, /\.diary-feature-media > \.diary-cover \{[^}]*aspect-ratio: 16 \/ 9;/);
+  assert.match(css, /\.diary-feature-media > \.diary-cover img \{[^}]*height: 100%;[^}]*object-fit: contain;/);
+  assert.match(css, /\.diary-card\.has-cover \{ grid-template-columns: minmax\(0, 12rem\) minmax\(0, 1fr\); \}/);
+  assert.match(css, /\.update-cover \.diary-cover img \{ width: 100%; aspect-ratio: 16 \/ 9; object-fit: cover;/,
+    "la copertina larga di Aggiornamenti conserva il comportamento esistente");
+});
+
 async function eventually(poll, label) {
   for (let i = 0; i < 160; i++) {
     const result = await poll();

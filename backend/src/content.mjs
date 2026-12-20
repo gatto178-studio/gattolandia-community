@@ -263,13 +263,13 @@ export async function makeSnapshot({ source, catalog, gallery = [], getMedia, pr
       const [latest] = order;
       const archive = order.slice(1);
       $("[data-diary]").html(`<article class="diary-feature">
-        ${latest.doc.cover ? figure(latest.doc.cover, localAsset, media, false, false) : ""}
+        ${latest.doc.cover ? `<div class="diary-feature-media">${figure(latest.doc.cover, localAsset, media, false, false)}</div>` : ""}
         <div class="prose"><p class="eyebrow">Ultimo articolo</p>${when(latest.date)}
         <h2>${escape(latest.doc.title)}</h2><p>${escape(latest.doc.summary)}</p>
         <a class="button primary" href="diario/${latest.doc.slug}.html">Leggi l’articolo <span aria-hidden="true">→</span></a>
         </div></article>
         ${archive.length ? `<section class="diary-archive" aria-labelledby="archivio"><h2 id="archivio">Archivio</h2><ol>${archive.map((article) =>
-          `<li><article class="diary-card">
+          `<li><article class="diary-card${article.doc.cover ? " has-cover" : ""}">
             ${article.doc.cover ? `<a class="diary-card-cover" href="diario/${article.doc.slug}.html">${figure(article.doc.cover, localAsset, media, true, false)}</a>` : ""}
             <div class="diary-card-copy">${when(article.date)}<h3><a href="diario/${article.doc.slug}.html">${escape(article.doc.title)}</a></h3>
             <p>${escape(article.doc.summary)}</p><a class="text-link" href="diario/${article.doc.slug}.html">Leggi l’articolo</a></div>
