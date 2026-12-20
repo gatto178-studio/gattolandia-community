@@ -507,6 +507,7 @@ figcaption { color: var(--muted); font-size: .79rem; }
 .diary-card-copy { display: grid; align-content: start; gap: .45rem; }
 .diary-card-copy h3 { font-size: 1.2rem; }
 .diary-card-copy h3 a { text-decoration: none; }
+.diary-category { color: var(--amber); font-size: .82rem; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }
 .diary-card-copy p { color: var(--muted); }
 .latest-update-card { display: grid; gap: .75rem; }
 .latest-update-copy { display: grid; gap: .5rem; }
@@ -828,6 +829,10 @@ figcaption { color: var(--muted); font-size: .79rem; }
 .world-camera figcaption { color: var(--ivory); }
 .stage-controls button:focus-visible { outline-offset: 3px; }
 .concept-gallery:empty { display: none; }
+.diary-gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: var(--gap); margin-block-start: 1rem; }
+.diary-gallery figure { display: grid; align-content: start; gap: .55rem; margin: 0; min-width: 0; }
+.diary-gallery img { width: 100%; height: auto; object-fit: contain; background: var(--deep); border: 1px solid var(--line); border-radius: .65rem; }
+.diary-gallery .gallery-article-link, .concept-gallery .gallery-article-link { display: inline-block; font-weight: 750; }
 
 @keyframes hero-surface-advance {
   from { transform: scale(var(--hero-start-scale, .85)); }

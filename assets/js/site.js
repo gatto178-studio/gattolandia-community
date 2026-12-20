@@ -156,7 +156,7 @@ if (latest?.firstElementChild?.matches("a") && /^https?:$/.test(location.protoco
   }).catch(() => { /* Keep the fallback link. */ });
 }
 
-const galleries = document.querySelectorAll(".concept-gallery, [data-gallery-estuary]");
+const galleries = document.querySelectorAll(".concept-gallery, [data-gallery-estuary], [data-gallery-diary]");
 if (galleries.length && typeof HTMLDialogElement !== "undefined" && HTMLDialogElement.prototype.showModal) {
   const box = document.createElement("dialog");
   box.className = "gallery-lightbox";

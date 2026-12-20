@@ -12,6 +12,7 @@ const formatted = new Intl.DateTimeFormat("it-IT", { dateStyle: "medium", timeSt
 let identity;
 let draft;
 let drafts = [];
+let categories = [];
 let filter = "all";
 let dirty = false;
 let conflict = false;
@@ -268,7 +269,15 @@ function imageFields(image) {
   });
   for (const control of content.querySelectorAll("[data-img-field]")) {
     const field = control.dataset.imgField;
-    control.value = image[field];
+    if (field === "inGallery") {
+      control.checked = image.inGallery === true;
+      control.addEventListener("change", () => {
+        image.inGallery = control.checked;
+        changed();
+      });
+      continue;
+    }
+    control.value = image[field] ?? "";
     control.addEventListener("input", () => {
       image[field] = control.value;
       if (field === "width") {
@@ -429,6 +438,8 @@ function useDraft(value) {
   selector.replaceChildren(new Option("Scegli una firma", ""));
   for (const author of new Set([...identity.authors, draft.doc.author].filter(Boolean))) selector.add(new Option(author, author));
   selector.value = draft.doc.author || "";
+  renderCategorySelect();
+  get("#category-manager").hidden = identity.role !== "owner";
   get("#prepare").disabled = false;
   renderSlots();
   renderCover();
@@ -438,6 +449,66 @@ function useDraft(value) {
   syncRetireAction();
   if (get("#revision-panel").open) safe(loadVersions);
   announce("Bozza salvata · revisione " + draft.version);
+}
+
+function renderCategorySelect() {
+  const selector = get("#category-id");
+  if (!selector) return;
+  const selected = draft?.doc.categoryId || "";
+  selector.replaceChildren(new Option("Nessuna categoria", ""));
+  for (const category of categories) {
+    if (!category.archived) selector.add(new Option(category.name, category.id));
+  }
+  const archived = categories.find((item) => item.id === selected && item.archived);
+  if (archived) {
+    const option = new Option(archived.name + " · archiviata", archived.id);
+    option.disabled = true;
+    selector.add(option);
+  }
+  selector.value = selected;
+}
+
+async function reloadCategories() {
+  categories = await studio("/categories");
+  renderCategorySelect();
+  renderCategoryManager();
+}
+
+function renderCategoryManager() {
+  const list = get("#category-list");
+  if (!list) return;
+  list.replaceChildren();
+  for (const category of categories) {
+    const row = document.createElement("li");
+    const name = document.createElement("input");
+    name.type = "text";
+    name.maxLength = 40;
+    name.value = category.name;
+    name.setAttribute("aria-label", "Nome categoria " + category.name);
+    const state = document.createElement("span");
+    state.textContent = category.archived ? "Archiviata" : "Attiva";
+    const rename = button("Rinomina", () => safe(async () => {
+      const updated = await studio("/categories/" + encodeURIComponent(category.id), {
+        method: "PUT", data: { version: category.version, name: name.value },
+      });
+      categories = updated;
+      renderCategorySelect();
+      renderCategoryManager();
+      get("#category-status").textContent = "Nome categoria aggiornato. Nessun articolo è stato pubblicato.";
+    }));
+    const archive = button(category.archived ? "Riattiva" : "Archivia", () => safe(async () => {
+      if (!category.archived && !await confirmAction("Archivia categoria", `“${category.name}” non sarà più disponibile per nuove scelte. Gli articoli già assegnati conserveranno l’etichetta.`)) return;
+      const updated = await studio("/categories/" + encodeURIComponent(category.id), {
+        method: "PUT", data: { version: category.version, archived: !category.archived },
+      });
+      categories = updated;
+      renderCategorySelect();
+      renderCategoryManager();
+      get("#category-status").textContent = category.archived ? "Categoria riattivata." : "Categoria archiviata. Gli articoli non sono stati modificati.";
+    }));
+    row.append(name, state, rename, archive);
+    list.append(row);
+  }
 }
 
 async function persist() {
@@ -523,6 +594,15 @@ function setExpanded(next) {
 async function preparePublish() {
   await flush();
   await renderPreview();
+  const galleryList = get("#publish-gallery-list");
+  galleryList.replaceChildren();
+  const selectedImages = [draft.doc.cover, ...draft.doc.sections.filter((section) => section.type === "image")].filter(Boolean);
+  for (const [index, image] of selectedImages.entries()) {
+    const item = document.createElement("li");
+    item.textContent = `${index === 0 && draft.doc.cover === image ? "Copertina" : "Immagine interna"}: ${image.caption || image.alt || "Immagine senza descrizione"} · ${image.inGallery === true ? "Mostra in Galleria" : "Esclusa dalla Galleria"}`;
+    galleryList.append(item);
+  }
+  if (!selectedImages.length) galleryList.append(document.createElement("li")).textContent = "Questo articolo non contiene immagini.";
   prepared = await studio(`/drafts/${draft.id}/prepare`, { method: "POST" });
   identity.slots = prepared.slots;
   renderSlots();
@@ -575,6 +655,8 @@ async function initialize() {
   get("#identity").textContent = (identity.local ? "Simulazione · " : "Discord · ") + (identity.role === "owner" ? "Owner" : "Editor");
   get("#prepare").hidden = identity.role !== "owner" || !identity.publishing;
   get("#prepare").disabled = !draft;
+  get("#category-manager").hidden = identity.role !== "owner";
+  await reloadCategories();
   galleryPanel = mountGallery({ studio, identity, confirmAction });
   announce("Sessione attiva.");
   if (identity.role === "owner") {
@@ -606,6 +688,22 @@ get("#new-draft").addEventListener("click", () => safe(async () => {
   if (paneQuery.matches) showPane("editor");
   get("#title").focus();
 }));
+get("#category-id").addEventListener("change", () => {
+  if (!draft) return;
+  draft.doc.categoryId = get("#category-id").value || null;
+  changed();
+});
+get("#category-create-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  safe(async () => {
+    const result = await studio("/categories", { method: "POST", data: { name: get("#category-new-name").value } });
+    categories = result;
+    get("#category-new-name").value = "";
+    renderCategorySelect();
+    renderCategoryManager();
+    get("#category-status").textContent = "Categoria creata. Nessun articolo è stato pubblicato.";
+  });
+});
 for (const field of formFields) get("#" + field).addEventListener("input", (event) => {
   draft.doc[field] = event.target.value;
   changed();
@@ -655,7 +753,7 @@ get("#media-file").addEventListener("change", (event) => safe(async () => {
   announce("Caricamento immagine…");
   const { id } = await studio("/media", { method: "POST", file });
   if (target !== draft) return announce("L’articolo è cambiato durante il caricamento. Seleziona di nuovo l’immagine.", true);
-  const image = { id, alt: "", caption: "", width: "full", align: "center" };
+  const image = { id, alt: "", caption: "", width: "full", align: "center", inGallery: kind === "cover" };
   if (kind === "cover") {
     draft.doc.cover = image;
     renderCover();

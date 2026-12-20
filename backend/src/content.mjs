@@ -78,23 +78,27 @@ function text(value, max) {
 function image(value) {
   if (!value || typeof value.id !== "string" || !refPattern.test(value.id) ||
       !["narrow", "medium", "full", "custom"].includes(value.width) ||
-      !["left", "center", "right"].includes(value.align)) throw new HttpError(400, "Immagine o formato di impaginazione non valido.");
+      !["left", "center", "right"].includes(value.align) ||
+      (value.inGallery !== undefined && typeof value.inGallery !== "boolean")) throw new HttpError(400, "Immagine o formato di impaginazione non valido.");
   const sizing = value.width === "custom" ? { size: value.size, unit: value.unit } : {};
   if (value.width === "custom" && !validSize(sizing.size, sizing.unit)) {
     throw new HttpError(400, "Larghezza personalizzata: usa un intero da 1 a 100% o da 1 a 1200 px.");
   }
-  return { id: value.id, alt: text(value.alt, 200), caption: text(value.caption, 240), width: value.width, align: value.align, ...sizing };
+  return { id: value.id, alt: text(value.alt, 200), caption: text(value.caption, 240), width: value.width, align: value.align,
+    inGallery: value.inGallery === true, ...sizing };
 }
 
-export const blankDraft = () => ({ title: "", slug: "", summary: "", cover: null, sections: [{ type: "markdown", body: "" }], slots: [] });
+export const blankDraft = () => ({ title: "", slug: "", summary: "", categoryId: null, cover: null, sections: [{ type: "markdown", body: "" }], slots: [] });
 export function parseDraft(input) {
+  const categoryId = input?.categoryId ?? null;
   if (!input || !Array.isArray(input.sections) || input.sections.length > 32 ||
       !Array.isArray(input.slots) || input.slots.length > 20 ||
+      (categoryId !== null && (typeof categoryId !== "string" || !/^[a-z0-9][a-z0-9-]{0,59}$/.test(categoryId))) ||
       !input.slots.every((slot) => typeof slot === "string" && /^[a-z][a-z0-9-]{0,49}@[a-z-]+\.html@\d{1,5}$/.test(slot))) {
     throw new HttpError(400, "Struttura della bozza non valida o troppe sezioni.");
   }
   const doc = {
-    title: text(input.title, 110), slug: text(input.slug, 75), summary: text(input.summary, 300),
+    title: text(input.title, 110), slug: text(input.slug, 75), summary: text(input.summary, 300), categoryId,
     cover: input.cover === null ? null : image(input.cover),
     sections: input.sections.map((block) => {
       if (block?.type === "markdown") return { type: "markdown", body: text(block.body, 24000) };
@@ -193,17 +197,20 @@ function articlePage(template, article, media) {
     <a class="text-link" href="../diario.html">← Diario di sviluppo</a>
     <h1>${escape(doc.title)}</h1><p class="lead">${escape(doc.summary)}</p>
     <p class="story-date">${when(article.date)}${doc.author ? ` · di ${escape(doc.author)}` : ""}</p>
+    ${article.category ? `<p class="diary-category">${escape(article.category)}</p>` : ""}
     </div></header>
     <div class="shell page-body"><article class="story prose">${renderStory(doc, (id) => `../assets/diario/${id}.webp`, media)}</article></div>`);
   return $.html();
 }
 
-export async function makeSnapshot({ source, catalog, gallery = [], getMedia, privacy, local = false }) {
+export async function makeSnapshot({ source, catalog, gallery = [], categories = [], getMedia, privacy, local = false }) {
   const files = Object.fromEntries(await Promise.all(publicFiles.map(async (path) =>
     [path, new Uint8Array(await readFile(new URL(path, siteRoot)))])));
   const articlePaths = [];
   const measures = new Set();
-  const order = [...catalog].sort((a, b) => b.date - a.date);
+  const categoryNames = new Map(categories.map((item) => [item.id, item.name]));
+  const order = [...catalog].sort((a, b) => b.date - a.date || String(a.id).localeCompare(String(b.id)))
+    .map((article) => ({ ...article, category: categoryNames.get(article.doc.categoryId) || "" }));
   const firstProofArticle = order.find((article) => article.doc.slug === "prima-prova-foce-orientale");
   const firstProofHref = firstProofArticle ? `diario/${firstProofArticle.doc.slug}.html` : "";
   const firstProofImage = firstProofArticle?.doc.sections.find((section) => section.type === "image");
@@ -229,6 +236,15 @@ export async function makeSnapshot({ source, catalog, gallery = [], getMedia, pr
     files[path] = articlePage(source.templates.get("diario.html"), article, media);
   }
 
+  const diaryReferences = new Map();
+  for (const article of order) {
+    for (const img of images(article.doc)) {
+      if (img.inGallery !== true || diaryReferences.has(img.id)) continue;
+      diaryReferences.set(img.id, { image: img, href: `diario/${article.doc.slug}.html`, title: article.doc.title });
+    }
+  }
+  const manualIds = new Set(gallery.map((item) => item.id));
+
   if (measures.size) files["assets/diario/misure.css"] = storySizeCss([...measures].sort());
 
   const album = [];
@@ -236,10 +252,18 @@ export async function makeSnapshot({ source, catalog, gallery = [], getMedia, pr
     if (!refPattern.test(item.id)) throw new Error("ID immagine Galleria non valido.");
     const { record, bytes } = await getMedia(item.id);
     if (!record || !bytes?.length) throw new Error("Immagine Galleria non disponibile.");
-    const path = `assets/galleria/${item.id}.webp`;
-    files[path] = new Uint8Array(bytes);
-    album.push({ ...item, path, record, html: `<figure><a href="${path}"><img src="${path}" alt="${escape(item.alt)}" width="${record.width}" height="${record.height}" loading="lazy"></a><figcaption>${item.kind === "game" ? "Screenshot di gioco" : "Concept"}${item.caption ? " · " + escape(item.caption) : ""}</figcaption></figure>` });
+    const path = diaryReferences.has(item.id) ? localAsset(item.id) : `assets/galleria/${item.id}.webp`;
+    if (!diaryReferences.has(item.id)) files[path] = new Uint8Array(bytes);
+    const reference = diaryReferences.get(item.id);
+    album.push({ ...item, path, record, html: `<figure><a href="${path}"><img src="${path}" alt="${escape(item.alt)}" width="${record.width}" height="${record.height}" loading="lazy"></a><figcaption>${item.kind === "game" ? "Screenshot di gioco" : "Concept"}${item.caption ? " · " + escape(item.caption) : ""}</figcaption>${reference ? `<a class="gallery-article-link" href="${reference.href}">Leggi l’articolo</a>` : ""}</figure>` });
   }
+  const diaryAlbum = [...diaryReferences.entries()].filter(([id]) => !manualIds.has(id)).map(([id, reference]) => {
+    const record = media.get(id);
+    const path = localAsset(id);
+    return `<figure><a href="${path}"><img src="${path}" alt="${escape(reference.image.alt)}" width="${record.width}" height="${record.height}" loading="lazy"></a>
+      <figcaption>${escape(reference.image.caption || reference.image.alt)}</figcaption>
+      <a class="gallery-article-link" href="${reference.href}">Leggi l’articolo</a></figure>`;
+  });
 
   for (const [path, html] of source.templates) {
     const $ = load(path === "index.html" ? renderHome(html, source.templates.get("roadmap.html")) : html);
@@ -283,7 +307,7 @@ export async function makeSnapshot({ source, catalog, gallery = [], getMedia, pr
       if (latest && latest.doc.slug !== homeFeaturedArticle?.doc.slug) {
         const href = `diario/${latest.doc.slug}.html`;
         homeLatest.removeAttr("hidden").html(`<p class="eyebrow">Ultimo articolo pubblicato</p>
-          <div class="home-diary-latest-copy">${when(latest.date)}
+          <div class="home-diary-latest-copy">${latest.category ? `<p class="diary-category">${escape(latest.category)}</p>` : ""}${when(latest.date)}
             <h3><a href="${href}">${escape(latest.doc.title)}</a></h3>
             <p>${escape(latest.doc.summary)}</p>
             <a class="text-link" href="${href}">Leggi l’articolo</a>
@@ -296,7 +320,7 @@ export async function makeSnapshot({ source, catalog, gallery = [], getMedia, pr
         const href = `diario/${latest.doc.slug}.html`;
         $("[data-latest-update]").html(`<article class="latest-update-card">
           ${latest.doc.cover ? `<a class="update-cover" href="diario/${latest.doc.slug}.html">${figure(latest.doc.cover, localAsset, media, false, false)}</a>` : ""}
-          <div class="latest-update-copy"><p>${when(latest.date)}</p><h3>${escape(latest.doc.title)}</h3>
+          <div class="latest-update-copy">${latest.category ? `<p class="diary-category">${escape(latest.category)}</p>` : ""}<p>${when(latest.date)}</p><h3>${escape(latest.doc.title)}</h3>
           <p>${escape(latest.doc.summary)}</p>
           <a class="text-link" href="${href}">Leggi l’articolo</a></div></article>`);
       } else {
@@ -312,20 +336,20 @@ export async function makeSnapshot({ source, catalog, gallery = [], getMedia, pr
       const archive = order.slice(1);
       $("[data-diary]").html(`<article class="diary-feature">
         ${latest.doc.cover ? `<div class="diary-feature-media">${figure(latest.doc.cover, localAsset, media, false, false)}</div>` : ""}
-        <div class="prose"><p class="eyebrow">Ultimo articolo</p>${when(latest.date)}
+        <div class="prose"><p class="eyebrow">Ultimo articolo</p>${latest.category ? `<p class="diary-category">${escape(latest.category)}</p>` : ""}${when(latest.date)}
         <h2>${escape(latest.doc.title)}</h2><p>${escape(latest.doc.summary)}</p>
         <a class="button primary" href="diario/${latest.doc.slug}.html">Leggi l’articolo <span aria-hidden="true">→</span></a>
         </div></article>
         ${archive.length ? `<section class="diary-archive" aria-labelledby="archivio"><h2 id="archivio">Archivio</h2><ol>${archive.map((article) =>
           `<li><article class="diary-card${article.doc.cover ? " has-cover" : ""}">
             ${article.doc.cover ? `<a class="diary-card-cover" href="diario/${article.doc.slug}.html">${figure(article.doc.cover, localAsset, media, true, false)}</a>` : ""}
-            <div class="diary-card-copy">${when(article.date)}<h3><a href="diario/${article.doc.slug}.html">${escape(article.doc.title)}</a></h3>
+            <div class="diary-card-copy">${article.category ? `<p class="diary-category">${escape(article.category)}</p>` : ""}${when(article.date)}<h3><a href="diario/${article.doc.slug}.html">${escape(article.doc.title)}</a></h3>
             <p>${escape(article.doc.summary)}</p><a class="text-link" href="diario/${article.doc.slug}.html">Leggi l’articolo</a></div>
           </article></li>`).join("")}</ol></section>` : ""}`);
     }
     for (const slot of source.slots.filter((slot) => slot.page === path)) {
       const item = order.find((article) => article.doc.slots.includes(slot.key));
-      if (item) $(`[data-slot="${slot.id}"]`).html(`<div class="slot-entry">${when(item.date)}
+      if (item) $(`[data-slot="${slot.id}"]`).html(`<div class="slot-entry">${item.category ? `<p class="diary-category">${escape(item.category)}</p>` : ""}${when(item.date)}
         <a class="text-link" href="diario/${item.doc.slug}.html">${escape(item.doc.title)}</a>
         <p>${escape(item.doc.summary)}</p></div>`);
     }
@@ -343,6 +367,7 @@ export async function makeSnapshot({ source, catalog, gallery = [], getMedia, pr
       const game = album.filter((item) => item.kind === "game");
       if (game.length) $("[data-gallery-empty]").remove();
       $("[data-gallery-game]").append(game.map((item) => item.html).join(""));
+      if (diaryAlbum.length) $("[data-gallery-diary-section]").removeAttr("hidden").find("[data-gallery-diary]").html(diaryAlbum.join(""));
     }
     if (path === "mondo.html") {
       const estuary = album.find((item) => item.kind === "game" && item.estuary);

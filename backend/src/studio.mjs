@@ -27,6 +27,17 @@ function collectMediaIds(value, output, key = "") {
   }
 }
 
+function categoryName(value) {
+  if (typeof value !== "string") throw new HttpError(400, "Inserisci un nome di categoria valido.");
+  const name = value.normalize("NFC").trim().replace(/\s+/g, " ");
+  if (name.length < 1 || name.length > 40 || !/^[\p{L}\p{N}][\p{L}\p{N} '’&-]*$/u.test(name)) {
+    throw new HttpError(400, "Il nome deve contenere da 1 a 40 lettere o numeri, con spazi, apostrofi, trattini o &.");
+  }
+  return name;
+}
+const categoryKey = (name) => name.toLocaleLowerCase("it-IT");
+const categoryRows = (db) => db.all("SELECT id,name,archived,version,created,updated FROM diary_categories ORDER BY created,id");
+
 async function getDraft(db, id) {
   const draft = !invalidId(id) && await db.get("SELECT * FROM drafts WHERE id=?", id);
   if (!draft) throw new HttpError(404, "Bozza non trovata.");
@@ -78,11 +89,14 @@ async function preparation(db, config, identity, draft) {
   const errors = publicationErrors(doc, source.slots);
   const previous = await db.get("SELECT id,catalog,gallery FROM releases WHERE status='online' ORDER BY created DESC,updated DESC,id DESC LIMIT 1");
   const articles = previous ? JSON.parse(previous.catalog) : [];
+  const category = doc.categoryId ? await db.get("SELECT id,name,archived,version FROM diary_categories WHERE id=?", doc.categoryId) : null;
+  if (doc.categoryId && !category) errors.push("La categoria selezionata non esiste più.");
   const existing = articles.find((item) => item.id === draft.id);
   if (existing && existing.doc.slug !== doc.slug) errors.push("Lo slug di un articolo online resta stabile.");
   if (articles.some((item) => item.id !== draft.id && item.doc.slug === doc.slug)) errors.push("Slug già assegnato a un articolo online.");
   const token = sign(config.secret, JSON.stringify([
     identity.csrf, draft.id, draft.version, draft.doc, source.slots.map(({ key }) => key), previous?.id || "",
+    category ? [category.id, category.name, category.archived, category.version] : null,
   ]));
   return { source, doc, errors, articles, gallery: JSON.parse(previous?.gallery || "[]"), token, previous: previous?.id || "", date: existing?.date || Date.now() };
 }
@@ -121,7 +135,7 @@ async function enqueueSnapshot(config, db, { kind, draft, source, catalog, galle
   if (await db.get("SELECT id FROM releases WHERE status='pending'")) throw new HttpError(409, "Un deploy è già in corso.");
   const id = randomUUID();
   // A negative release version marks a retirement event and carries its single-use nonce without a schema migration.
-  const { archive, digest } = await makeSnapshot({ source, catalog, gallery, privacy: config.privacy,
+  const { archive, digest } = await makeSnapshot({ source, catalog, gallery, categories: await categoryRows(db), privacy: config.privacy,
     local: config.local, getMedia: async (id) => ({
       record: await db.get("SELECT * FROM media WHERE id=?", id), bytes: await readFile(webpFile(config, id)),
     }),
@@ -190,6 +204,40 @@ export async function mountStudio(app, config, db, auth) {
       authors: req.identity.role === "owner" ? await approvedAuthors(db) : [],
     });
   });
+  api.get("/categories", async (_req, res) => res.json(await categoryRows(db)));
+  api.post("/categories", auth.owner, async (req, res) => {
+    const name = categoryName(req.body?.name);
+    const now = Date.now();
+    try {
+      await db.run("INSERT INTO diary_categories(id,name,name_key,archived,version,created,updated) VALUES(?,?,?,0,1,?,?)",
+        randomUUID(), name, categoryKey(name), now, now);
+    } catch (error) {
+      if (/UNIQUE constraint failed: diary_categories\.name_key/.test(error.message)) throw new HttpError(409, "Esiste già una categoria con questo nome.");
+      throw error;
+    }
+    res.status(201).json(await categoryRows(db));
+  });
+  api.put("/categories/:id", auth.owner, async (req, res) => {
+    const id = req.params.id;
+    const current = await db.get("SELECT id,name,name_key,archived,version FROM diary_categories WHERE id=?", id);
+    if (!current) throw new HttpError(404, "Categoria non trovata.");
+    const { version } = req.body ?? {};
+    if (version !== current.version) throw new HttpError(409, "La categoria è cambiata. Ricarica l’elenco.");
+    if (req.body.name === undefined && req.body.archived === undefined) throw new HttpError(400, "Indica il nuovo nome o lo stato della categoria.");
+    const name = req.body.name === undefined ? current.name : categoryName(req.body.name);
+    const archived = req.body.archived === undefined ? current.archived : req.body.archived;
+    if (archived !== 0 && archived !== 1 && archived !== true && archived !== false) throw new HttpError(400, "Stato della categoria non valido.");
+    const archivedValue = Number(Boolean(archived));
+    try {
+      const saved = await db.run(`UPDATE diary_categories SET name=?,name_key=?,archived=?,version=version+1,updated=?
+        WHERE id=? AND version=?`, name, categoryKey(name), archivedValue, Date.now(), id, version);
+      if (!saved.changes) throw new HttpError(409, "La categoria è cambiata. Ricarica l’elenco.");
+    } catch (error) {
+      if (/UNIQUE constraint failed: diary_categories\.name_key/.test(error.message)) throw new HttpError(409, "Esiste già una categoria con questo nome.");
+      throw error;
+    }
+    res.json(await categoryRows(db));
+  });
   api.get("/drafts", async (_req, res) => {
     const current = await db.get("SELECT catalog FROM releases WHERE status='online' ORDER BY created DESC,updated DESC,id DESC LIMIT 1");
     const live = new Set(JSON.parse(current?.catalog || "[]").map((item) => item.id));
@@ -240,7 +288,12 @@ export async function mountStudio(app, config, db, auth) {
     const { version } = req.body ?? {};
     if (draft.version !== version) throw new HttpError(409, "Un altro editor ha salvato una revisione. Conserva le tue modifiche o ricarica la bozza.");
     const doc = parseDraft(req.body.doc);
-    const previous = JSON.parse(draft.doc).author || "";
+    const previousDoc = JSON.parse(draft.doc);
+    const previous = previousDoc.author || "";
+    if (doc.categoryId && doc.categoryId !== (previousDoc.categoryId || null)) {
+      const category = await db.get("SELECT archived FROM diary_categories WHERE id=?", doc.categoryId);
+      if (!category || category.archived) throw new HttpError(409, "Scegli una categoria attiva. Le categorie archiviate restano sugli articoli già assegnati.");
+    }
     const proposed = req.body.doc.author ?? previous;
     if (proposed !== previous &&
         (req.identity.role !== "owner" || !(await approvedAuthors(db)).includes(proposed))) {
@@ -252,10 +305,17 @@ export async function mountStudio(app, config, db, auth) {
     if (serialized === draft.doc) return res.json(read(draft));
     const updated = Date.now();
     const [saved] = await db.batch([
-      run("UPDATE drafts SET version=version+1, doc=?, updated=? WHERE id=? AND version=?", serialized, updated, draft.id, version),
+      run(`UPDATE drafts SET version=version+1, doc=?, updated=? WHERE id=? AND version=? AND
+        (? IS NULL OR EXISTS (SELECT 1 FROM diary_categories c WHERE c.id=? AND
+          (c.archived=0 OR c.id=json_extract(drafts.doc,'$.categoryId'))))`,
+      serialized, updated, draft.id, version, doc.categoryId, doc.categoryId),
       run("INSERT INTO versions SELECT id,version,doc,?,? FROM drafts WHERE id=? AND changes()=1", req.identity.id, updated, draft.id),
     ]);
-    if (!saved.changes) throw new HttpError(409, "Un altro editor ha aggiornato la bozza.");
+    if (!saved.changes) {
+      const current = await getDraft(db, draft.id);
+      if (current.version !== version) throw new HttpError(409, "Un altro editor ha aggiornato la bozza.");
+      throw new HttpError(409, "La categoria non è più attiva. Ricarica le categorie e scegli una categoria attiva.");
+    }
     res.json({ id: draft.id, version: version + 1, updated, doc });
   });
   api.get("/drafts/:id/versions", async (req, res) => {
@@ -277,6 +337,8 @@ export async function mountStudio(app, config, db, auth) {
   });
   api.post("/preview", async (req, res) => {
     const doc = parseDraft(req.body);
+    const category = doc.categoryId ? await db.get("SELECT name FROM diary_categories WHERE id=?", doc.categoryId) : null;
+    if (doc.categoryId && !category) throw new HttpError(409, "La categoria selezionata non esiste più. Ricarica l’elenco.");
     const media = await mediaFor(db, doc);
     const measures = storyMeasures(doc);
     const sizing = measures.length ? `<link rel="stylesheet" href="/api/studio/preview-measures.css?keys=${measures.join(",")}">` : "";
@@ -285,6 +347,7 @@ export async function mountStudio(app, config, db, auth) {
       <main class="studio-preview" aria-label="Anteprima articolo"><article class="story prose">
       <h1>${escape(doc.title || "Senza titolo")}</h1><p class="lead">${escape(doc.summary)}</p>
       ${typeof req.body.author === "string" && req.body.author ? `<p class="story-date">di ${escape(req.body.author.slice(0, 72))}</p>` : ""}
+      ${category ? `<p class="diary-category">${escape(category.name)}</p>` : ""}
       ${renderStory(doc, (id) => `/api/studio/media/${id}`, media)}</article></main></html>`;
     res.json({ html });
   });

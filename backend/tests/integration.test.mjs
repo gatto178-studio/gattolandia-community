@@ -312,14 +312,171 @@ test("migrazione v3 mantiene rilasci e riferimenti", async () => {
   legacy.close();
   const db = await openDatabase(file, true);
   try {
-    assert.equal((await db.get("PRAGMA user_version")).user_version, 4);
+    assert.equal((await db.get("PRAGMA user_version")).user_version, 5);
     assert.deepEqual(await db.get("SELECT article,kind,version,gallery,workflow_run_id FROM releases WHERE id='existing'"),
       { article: "article", kind: "article", version: 7, gallery: "[]", workflow_run_id: 123 });
     assert.deepEqual(await db.all("PRAGMA foreign_key_check"), []);
   } finally { await db.close(); }
 });
 
-test("cestini Studio e archivio owner usano stato/versione correnti senza migrazione o invii", async () => {
+test("migrazione v4 aggiunge categorie senza alterare bozze, revisioni o release", async () => {
+  const dir = await mkdtemp(join(work, "diary-categories-v4-"));
+  const file = join(dir, "migration.sqlite");
+  const legacy = new DatabaseSync(file);
+  for (const migration of ["001-initial", "002-community", "003-pages-storage", "004-gallery"]) {
+    legacy.exec(await readFile(new URL(`../src/${migration}.sql`, import.meta.url), "utf8"));
+  }
+  legacy.exec(`INSERT INTO drafts VALUES('kept',3,'{"title":"Bozza conservata"}',123);
+    INSERT INTO versions VALUES('kept',3,'{"title":"Bozza conservata"}','editor-fixture',123);
+    INSERT INTO releases(id,article,version,status,phase,catalog,digest,created,updated,next,kind,gallery)
+      VALUES('release-kept','kept',3,'online','done','[{"id":"kept"}]','digest-fixture',1,2,2,'article','[]');`);
+  legacy.close();
+  const db = await openDatabase(file, true);
+  try {
+    assert.equal((await db.get("PRAGMA user_version")).user_version, 5);
+    assert.deepEqual(await db.get("SELECT version,doc,updated FROM drafts WHERE id='kept'"),
+      { version: 3, doc: '{"title":"Bozza conservata"}', updated: 123 });
+    assert.equal((await db.all("SELECT version FROM versions WHERE id='kept'")).length, 1);
+    assert.equal((await db.get("SELECT catalog FROM releases WHERE id='release-kept'")).catalog, '[{"id":"kept"}]');
+    assert.deepEqual((await db.all("SELECT id,name,archived,version FROM diary_categories ORDER BY id")).map(({ id, name, archived, version }) => ({ id, name, archived, version })), [
+      { id: "annunci", name: "Annunci", archived: 0, version: 1 },
+      { id: "mondo", name: "Mondo", archived: 0, version: 1 },
+      { id: "sviluppo", name: "Sviluppo", archived: 0, version: 1 },
+      { id: "test", name: "Test", archived: 0, version: 1 },
+    ]);
+    assert.deepEqual(await db.all("PRAGMA foreign_key_check"), []);
+  } finally { await db.close(); }
+});
+
+test("Categorie Diario: owner/editor, CSRF, versioni, archiviazione e anteprima senza release", async () => {
+  const data = await mkdtemp(join(work, "diary-categories-studio-"));
+  const service = await start(localConfig({ data, tick: 10000 }));
+  try {
+    const ownerSession = await login(service, "owner");
+    const owner = api(service, ownerSession);
+    const editor = api(service, await login(service, "editor"));
+    const initial = await owner("/api/studio/categories");
+    assert.equal(initial.status, 200);
+    assert.deepEqual(initial.value.filter((category) => !category.archived).map((category) => category.name), ["Annunci", "Mondo", "Sviluppo", "Test"]);
+    assert.equal((await api(service, { cookie: ownerSession.cookie })("/api/studio/categories", {
+      method: "POST", data: { name: "Locale" },
+    })).status, 403, "mutazioni senza CSRF sono rifiutate");
+    assert.equal((await editor("/api/studio/categories", { method: "POST", data: { name: "Locale" } })).status, 403,
+      "l’editor può gestire bozze ma non l’elenco delle categorie");
+
+    const created = await owner("/api/studio/categories", { method: "POST", data: { name: "  Storia   del mondo " } });
+    assert.equal(created.status, 201);
+    const custom = created.value.find((category) => category.name === "Storia del mondo");
+    assert.ok(custom?.id);
+    assert.equal((await owner("/api/studio/categories", { method: "POST", data: { name: "storia del MONDO" } })).status, 409);
+    assert.equal((await owner("/api/studio/categories", { method: "POST", data: { name: "<script>" } })).status, 400);
+
+    const post = (await owner("/api/studio/drafts", { method: "POST" })).value;
+    const assignedDoc = { ...post.doc, title: "Categoria assegnata", categoryId: custom.id };
+    const saved = await owner(`/api/studio/drafts/${post.id}`, { method: "PUT", data: { version: post.version, doc: assignedDoc } });
+    assert.equal(saved.status, 200);
+    assert.equal(saved.value.doc.categoryId, custom.id);
+    const category = created.value.find((item) => item.id === custom.id);
+    const renamed = await owner(`/api/studio/categories/${custom.id}`, {
+      method: "PUT", data: { version: category.version, name: "Racconti" },
+    });
+    assert.equal(renamed.status, 200);
+    assert.equal((await owner(`/api/studio/categories/${custom.id}`, {
+      method: "PUT", data: { version: category.version, archived: true },
+    })).status, 409, "una versione vecchia della categoria non sovrascrive una modifica concorrente");
+    const currentCategory = renamed.value.find((item) => item.id === custom.id);
+    const archived = await owner(`/api/studio/categories/${custom.id}`, {
+      method: "PUT", data: { version: currentCategory.version, archived: true },
+    });
+    assert.equal(archived.status, 200);
+    assert.equal(archived.value.find((item) => item.id === custom.id).archived, 1);
+
+    const oldAssignment = await owner(`/api/studio/drafts/${post.id}`, {
+      method: "PUT", data: { version: saved.value.version, doc: { ...saved.value.doc, title: "Categoria conservata" } },
+    });
+    assert.equal(oldAssignment.status, 200, "un articolo già assegnato conserva la categoria archiviata");
+    const second = (await editor("/api/studio/drafts", { method: "POST" })).value;
+    assert.equal((await editor(`/api/studio/drafts/${second.id}`, {
+      method: "PUT", data: { version: second.version, doc: { ...second.doc, categoryId: custom.id } },
+    })).status, 409, "una categoria archiviata non si può assegnare a un altro articolo");
+    const active = archived.value.find((item) => item.id === "mondo");
+    const editorAssigned = await editor(`/api/studio/drafts/${second.id}`, {
+      method: "PUT", data: { version: second.version, doc: { ...second.doc, categoryId: active.id } },
+    });
+    assert.equal(editorAssigned.status, 200, "un editor può scegliere una categoria attiva");
+    const preview = await editor("/api/studio/preview", { method: "POST", data: editorAssigned.value.doc });
+    assert.equal(preview.status, 200);
+    assert.match(preview.value.html, /class="diary-category">Mondo</);
+    assert.equal((await service.db.get("SELECT COUNT(*) AS n FROM releases")).n, 0, "salvataggio e anteprima non accodano release");
+  } finally { await service.stop(); }
+});
+
+test("lo snapshot collega solo media Diario selezionati, deduplica il più recente e conserva le voci manuali", async () => {
+  const source = await readTemplates();
+  const imageBytes = await sharp({ create: { width: 900, height: 600, channels: 3, background: "#456" } }).webp().toBuffer();
+  const mediaRecords = new Map();
+  const image = (id, alt, caption, inGallery) => ({ id, alt, caption, width: "full", align: "center", inGallery });
+  const addMedia = (id) => mediaRecords.set(id, { record: { width: 900, height: 600 }, bytes: imageBytes });
+  const manualId = randomUUID();
+  const selectedNew = randomUUID();
+  const selectedOld = randomUUID();
+  const excluded = randomUUID();
+  for (const id of [manualId, selectedNew, selectedOld, excluded]) addMedia(id);
+  const old = { id: "old-article", testOnly: false, date: 100, doc: {
+    title: "Articolo precedente", slug: "articolo-precedente", summary: "Sintesi precedente", author: "Autore",
+    cover: image(manualId, "Alt articolo precedente", "Didascalia precedente", true), slots: [],
+    sections: [{ type: "image", ...image(selectedOld, "Immagine selezionata precedente", "Vecchia didascalia", true) }, { type: "markdown", body: "Testo precedente" }],
+  } };
+  const latest = { id: "latest-article", testOnly: false, date: 200, doc: {
+    title: "Articolo recente", slug: "articolo-recente", summary: "Sintesi recente", author: "Autore", categoryId: "mondo",
+    cover: image(manualId, "Alt articolo recente", "Didascalia recente", true), slots: [],
+    sections: [{ type: "image", ...image(selectedNew, "Foce selezionata", "Foce fotografata", true) },
+      { type: "image", ...image(excluded, "Immagine esclusa", "Non in Galleria", false) },
+      { type: "markdown", body: "Testo recente" }],
+  } };
+  const snapshot = await makeSnapshot({ source, catalog: [old, latest], categories: [{ id: "mondo", name: "Mondo" }],
+    gallery: [{ id: manualId, kind: "concept", alt: "Alt manuale preservato", caption: "Didascalia manuale", estuary: false }],
+    getMedia: async (id) => mediaRecords.get(id), local: false });
+  const html = (path) => Buffer.from(snapshot.members[path]).toString("utf8");
+  const album = html("galleria.html");
+  const autoSection = album.slice(album.indexOf("data-gallery-diary-section"));
+  assert.match(html("diario/articolo-recente.html"), /class="diary-category">Mondo/);
+  assert.doesNotMatch(html("diario/articolo-precedente.html"), /diary-category/,
+    "un articolo senza una categoria salvata non deduce un’etichetta");
+  assert.match(html("diario.html"), /class="diary-category">Mondo/);
+  assert.match(html("index.html"), /class="diary-category">Mondo/);
+  assert.match(album, /Immagini dal Diario/);
+  assert.equal((autoSection.match(/<figure>/g) || []).length, 2, "i media selezionati non manuali sono unici e l’escluso non entra");
+  assert.match(autoSection, new RegExp(`src="assets/diario/${selectedNew}\\.webp"[\\s\\S]*Leggi l’articolo`));
+  assert.match(autoSection, new RegExp(`href="diario/articolo-recente\\.html"`), "il duplicato fra articoli usa il riferimento al più recente");
+  assert.match(autoSection, new RegExp(`src="assets/diario/${selectedOld}\\.webp"`));
+  assert.doesNotMatch(autoSection, new RegExp(excluded));
+  assert.match(album, /alt="Alt manuale preservato"[^>]*>[\s\S]*Didascalia manuale[\s\S]*Leggi l’articolo/);
+  assert.equal((album.match(new RegExp(`alt="Alt manuale preservato"`, "g")) || []).length, 1,
+    "il media condiviso manuale resta una sola scheda senza sostituirne alt o didascalia");
+  assert.ok(snapshot.members[`assets/diario/${manualId}.webp`]);
+  assert.equal(snapshot.members[`assets/galleria/${manualId}.webp`], undefined, "il file condiviso non viene ricopiato");
+  assert.equal(snapshot.members[`assets/galleria/${selectedNew}.webp`], undefined);
+  assert.match(album, /href="diario\/articolo-recente\.html">Leggi l’articolo/);
+  assert.ok(snapshot.members[`diario/articolo-recente.html`]);
+  assert.ok(snapshot.members[`diario/articolo-precedente.html`]);
+  assert.equal(Object.keys(snapshot.members).filter((path) => path.startsWith("diario/")).length, 2,
+    "l’export contiene solo gli articoli del catalogo pubblicato, mai bozze e revisioni");
+  assert.ok(new URL("assets/diario/" + selectedNew + ".webp", "https://example.test/gattolandia-community/").pathname.startsWith("/gattolandia-community/assets/diario/"));
+
+  const retired = await makeSnapshot({ source, catalog: [old], categories: [],
+    gallery: [{ id: manualId, kind: "concept", alt: "Alt manuale preservato", caption: "Didascalia manuale", estuary: false }],
+    getMedia: async (id) => mediaRecords.get(id), local: false });
+  const retiredGallery = Buffer.from(retired.members["galleria.html"]).toString("utf8");
+  assert.doesNotMatch(retiredGallery, new RegExp(selectedNew), "il ritiro rimuove il riferimento auto al prossimo snapshot riuscito");
+  assert.match(retiredGallery, new RegExp(selectedOld), "un’altra fonte pubblicata continua a mantenere il suo media selezionato");
+  const republished = await makeSnapshot({ source, catalog: [old, latest], categories: [{ id: "mondo", name: "Mondo" }],
+    gallery: [], getMedia: async (id) => mediaRecords.get(id), local: false });
+  assert.match(Buffer.from(republished.members["galleria.html"]).toString("utf8"), new RegExp(selectedNew),
+    "ripubblicare lo stesso articolo riporta i riferimenti scelti senza una seconda pubblicazione");
+});
+
+test("cestini Studio e archivio owner usano stato/versione correnti senza invii", async () => {
   const data = await mkdtemp(join(work, "studio-trash-"));
   const service = await start(localConfig({ data, tick: 10000 }));
   try {
@@ -439,7 +596,7 @@ test("cestini Studio e archivio owner usano stato/versione correnti senza migraz
     assert.equal((await owner("/api/studio/announcements/" + sentId + "/archive", {
       method: "POST", data: { version: 202, confirm: true },
     })).status, 409, "la seconda conferma non modifica un annuncio già archiviato");
-    assert.equal((await service.db.get("PRAGMA user_version")).user_version, 4);
+    assert.equal((await service.db.get("PRAGMA user_version")).user_version, 5);
     assert.equal((await service.db.get("SELECT COUNT(*) AS n FROM releases")).n, releasesBefore.n);
   } finally { await service.stop(); }
 });
@@ -550,11 +707,11 @@ test("NAS locale e snapshot statici", async (t) => {
     assert.equal(converted.format, "webp");
     assert.equal(converted.exif, undefined);
     assert.equal((await api(service)("/api/studio/media/" + media.value.id)).status, 401);
-    cover = { id: media.value.id, alt: "Rettangolo verde di prova", caption: "Fixture locale", width: "full", align: "center" };
+    cover = { id: media.value.id, alt: "Rettangolo verde di prova", caption: "Fixture locale", width: "full", align: "center", inGallery: false };
     const [home, world] = ownerSession.slots;
     assert.equal(home.id, "home-ultimo");
     assert.equal(world.id, "mondo-diario");
-    const doc = { title: "Fixture: un articolo immaginario", slug: "fixture-immaginaria", summary: "Sommario di prova.",
+    const doc = { title: "Fixture: un articolo immaginario", slug: "fixture-immaginaria", summary: "Sommario di prova.", categoryId: null,
       cover, slots: [home.key, world.key], sections: [
         { type: "markdown", body: "## Sezione fittizia\n\n**Prova** <script>alert('fixture')</script> ![immagine](https://example.invalid/image) [link](javascript:alert(1))" },
         { type: "image", ...cover, alt: "Prima immagine interna", width: "custom", size: 65, unit: "%", align: "center" },
