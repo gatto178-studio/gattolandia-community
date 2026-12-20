@@ -28,6 +28,7 @@ let expanded = false;
 let previousPanes;
 let galleryPanel;
 let ownerPanel;
+let peoplePanel;
 let activeSection = "diario";
 let switchingSection = false;
 
@@ -156,7 +157,8 @@ function confirmAction(title, message) {
 }
 
 async function selectSection(name, { pushHistory = false } = {}) {
-  if (!["diario", "galleria", "annunci"].includes(name) || (name === "annunci" && identity?.role !== "owner")) name = "diario";
+  if (!["diario", "galleria", "annunci", "persone"].includes(name) ||
+      (["annunci", "persone"].includes(name) && identity?.role !== "owner")) name = "diario";
   if (name === activeSection) {
     if (location.hash !== "#" + name) window.history.replaceState(null, "", "#" + name);
     return;
@@ -166,7 +168,7 @@ async function selectSection(name, { pushHistory = false } = {}) {
   try {
     if (activeSection === "diario") await flush();
     else {
-      const panel = activeSection === "galleria" ? galleryPanel : ownerPanel;
+      const panel = activeSection === "galleria" ? galleryPanel : activeSection === "persone" ? peoplePanel : ownerPanel;
       if (panel?.beforeLeave && !await panel.beforeLeave()) {
         const current = new URL(location.href);
         current.hash = activeSection;
@@ -174,7 +176,8 @@ async function selectSection(name, { pushHistory = false } = {}) {
         return;
       }
     }
-    ownerPanel?.onLeave?.();
+    if (activeSection === "annunci") ownerPanel?.onLeave?.();
+    if (activeSection === "persone") peoplePanel?.onLeave?.();
     activeSection = name;
     document.querySelectorAll("[data-studio-section]").forEach((section) => { section.hidden = section.dataset.studioSection !== name; });
     document.querySelectorAll("[data-studio-link]").forEach((link) => {
@@ -182,7 +185,7 @@ async function selectSection(name, { pushHistory = false } = {}) {
       else link.removeAttribute("aria-current");
     });
     if (pushHistory) window.history.pushState(null, "", "#" + name);
-    const panel = name === "galleria" ? galleryPanel : name === "annunci" ? ownerPanel : null;
+    const panel = name === "galleria" ? galleryPanel : name === "annunci" ? ownerPanel : name === "persone" ? peoplePanel : null;
     await panel?.onEnter?.();
     if (name !== "diario") get("#section-" + name).querySelector("h1").focus({ preventScroll: true });
   } catch (error) {
@@ -662,6 +665,9 @@ async function initialize() {
   if (identity.role === "owner") {
     const { mountOwnerPanels } = await import("/studio/owner.js");
     ownerPanel = mountOwnerPanels({ studio, safe, confirmAction, onAccess: async () => { identity.authors = (await studio("/session")).authors; } });
+    const { mountPeople } = await import("/studio/people.js");
+    peoplePanel = mountPeople({ studio, identity, safe, confirmAction });
+    get("#people-open").hidden = false;
   }
   await reloadList();
   renderList();

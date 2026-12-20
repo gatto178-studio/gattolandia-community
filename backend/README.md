@@ -356,3 +356,30 @@ avvio del backend aggiornato, SQLite applica 005 da schema 4 senza riscrivere
 bozze, revisioni, media o release. L’aggiornamento richiede una nuova immagine
 del backend e il riavvio controllato del solo servizio NAS; la vetrina statica
 non dipende dal NAS dopo il rilascio del nuovo snapshot Pages.
+
+## Studio: Persone (schema 6)
+
+La migrazione additiva 006 amplia il registro delle release per distinguere i
+rilasci Persone e aggiunge una sola riga di bozza. I cataloghi delle release
+precedenti restano invariati (`people = NULL` identifica uno snapshot anteriore
+alla funzione); al primo avvio, Studio inizializza la bozza leggendo il profilo
+pubblico del fondatore dal template `chi-siamo.html`. Le release successive
+conservano sempre il catalogo Persone dell’ultimo snapshot online, compreso un
+catalogo esplicitamente vuoto dopo un ritiro.
+
+Prima dell’aggiornamento, attendere che non ci siano pubblicazioni pendenti,
+fermare il solo servizio NAS e fare/verificare un backup coerente dell’intero
+volume come sopra. Preparare la nuova immagine dal branch/revisione approvati,
+eseguire `docker compose ... config --quiet`, quindi ricreare solo `nas` con il
+volume e la configurazione operativi esistenti. Il primo avvio porta SQLite da
+schema 5 a 6; controllare salute, login Studio, versione `PRAGMA user_version`,
+presenza del fondatore e che non sia partita una release. La migrazione non
+pubblica nulla: la prima release Persone parte solo da una conferma owner in
+Studio.
+
+Per rollback, fermare `nas`, conservare l’immagine nuova e ripristinare il
+backup pre-migrazione in un volume di recupero distinto; avviare lì l’immagine
+precedente con il Compose di rollback già descritto. Non riutilizzare il volume
+migrato con un binario che legge solo lo schema 5. Il rollback del backend non
+annulla né pubblica una release Pages: l’ultimo snapshot già online rimane
+immutato.

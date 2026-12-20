@@ -5,12 +5,15 @@ import sharp from "sharp";
 import express from "express";
 import { HttpError, publicOrigin, refPattern } from "./config.mjs";
 import { consumeLimit, equal, hash, sign } from "./security.mjs";
-import { blankDraft, escape, makeSnapshot, mediaFor, parseDraft, publicationErrors, readTemplates, renderStory, storyMeasures, storySizeCss } from "./content.mjs";
+import { blankDraft, escape, legacyPeopleFromTemplate, makeSnapshot, mediaFor, parseDraft, publicationErrors, readTemplates, renderPeoplePreview, renderStory, siteRoot, storyMeasures, storySizeCss } from "./content.mjs";
 import { approvedAuthors, ownerByline } from "./access.mjs";
 import { run } from "./db.mjs";
 
 export const uploadLimit = 6 * 1024 * 1024;
 const invalidId = (id) => !refPattern.test(id);
+const personIdPattern = /^[a-z0-9][a-z0-9-]{0,59}$/;
+const socialNames = Object.freeze({ discord: "Discord", twitch: "Twitch", github: "GitHub", youtube: "YouTube",
+  instagram: "Instagram", tiktok: "TikTok", x: "X", link: "Link" });
 const read = (row) => ({ id: row.id, version: row.version, updated: row.updated, doc: JSON.parse(row.doc) });
 const snapshotFile = (config, id) => join(config.data, "snapshots", id + ".zip");
 export const webpFile = (config, id) => join(config.data, "media", id + ".webp");
@@ -35,6 +38,78 @@ function categoryName(value) {
   }
   return name;
 }
+
+function plainText(value, max, field, required = false) {
+  if (typeof value !== "string") throw new HttpError(400, `${field}: testo non valido.`);
+  const result = value.normalize("NFC").replace(/\u0000/g, "").trim();
+  if (result.length > max || (required && !result) || /[<>]/.test(result)) {
+    throw new HttpError(400, `${field}: usa testo semplice${required ? " obbligatorio" : ""}, senza HTML, fino a ${max} caratteri.`);
+  }
+  return result;
+}
+
+async function validatePeople(db, input) {
+  if (!Array.isArray(input) || input.length > 50) throw new HttpError(400, "Sono ammessi al massimo 50 profili.");
+  const ids = new Set();
+  return Promise.all(input.map(async (value) => {
+    if (!value || typeof value !== "object" || typeof value.id !== "string" || !personIdPattern.test(value.id) || ids.has(value.id)) {
+      throw new HttpError(400, "ID profilo mancante, duplicato o non valido.");
+    }
+    ids.add(value.id);
+    const name = plainText(value.name, 72, "Nome pubblico");
+    const role = plainText(value.role, 80, "Ruolo");
+    const description = plainText(value.description, 1400, "Descrizione");
+    const age = value.age === null || value.age === "" || value.age === undefined ? null : value.age;
+    if (age !== null && (!Number.isInteger(age) || age < 1 || age > 120)) throw new HttpError(400, "L’età è facoltativa; usa un numero intero da 1 a 120, non una data di nascita.");
+    if (typeof value.ageVisible !== "boolean" || (value.ageVisible && age === null)) throw new HttpError(400, "L’età può essere mostrata solo se è stata indicata esplicitamente.");
+    if (typeof value.retired !== "boolean") throw new HttpError(400, "Stato del profilo non valido.");
+    let image = null;
+    if (value.image !== null && value.image !== undefined) {
+      if (value.image.type === "asset" && value.image.src === "assets/gatto-personale.webp" && value.id === "fondatore-gatto") {
+        image = { type: "asset", src: value.image.src, alt: plainText(value.image.alt, 180, "Testo alternativo", true) };
+      } else if (value.image.type === "media" && typeof value.image.id === "string" && refPattern.test(value.image.id) &&
+          await db.get("SELECT id FROM media WHERE id=?", value.image.id)) {
+        image = { type: "media", id: value.image.id, alt: plainText(value.image.alt, 180, "Testo alternativo", true) };
+      } else throw new HttpError(400, "Scegli una foto caricata in Studio o conserva l’immagine pubblica approvata del fondatore.");
+    }
+    if (value.image === null || value.image === undefined) image = null;
+    if (!Array.isArray(value.socials) || value.socials.length > 8) throw new HttpError(400, "Sono ammessi al massimo 8 collegamenti social per profilo.");
+    const seenIcons = new Set();
+    const socials = value.socials.map((item) => {
+      if (!item || !Object.hasOwn(socialNames, item.icon) || seenIcons.has(item.icon)) throw new HttpError(400, "Scegli un’icona social predefinita e non duplicata.");
+      seenIcons.add(item.icon);
+      const label = plainText(item.label ?? "", 48, "Testo del collegamento");
+      const rawUrl = plainText(item.url, 2048, "URL", true);
+      let url;
+      try { url = new URL(rawUrl); } catch { throw new HttpError(400, "Ogni collegamento social deve essere un URL HTTPS valido."); }
+      if (url.protocol !== "https:" || !url.hostname || url.username || url.password) throw new HttpError(400, "Ogni collegamento social deve essere un URL HTTPS senza credenziali incorporate.");
+      return { icon: item.icon, label, url: url.href };
+    });
+    return { id: value.id, name, image, role, description, age, ageVisible: value.ageVisible, socials, retired: value.retired };
+  }));
+}
+
+function peoplePublicationErrors(items) {
+  const errors = [];
+  for (const [index, person] of items.entries()) {
+    if (person.retired) continue;
+    const number = index + 1;
+    if (!person.name) errors.push(`Profilo ${number}: inserisci il nome pubblico o nickname.`);
+    if (!person.image) errors.push(`Profilo ${number}: scegli un’immagine del profilo.`);
+    if (!person.role) errors.push(`Profilo ${number}: inserisci il ruolo.`);
+    if (!person.description) errors.push(`Profilo ${number}: inserisci una descrizione.`);
+  }
+  return errors;
+}
+
+const publicPerson = ({ id, name, image, role, description, age, ageVisible, socials }) =>
+  ({ id, name, image, role, description, age, ageVisible, socials });
+const currentPeople = (previous, source) => previous?.people == null
+  ? legacyPeopleFromTemplate(source.templates.get("chi-siamo.html")).map(publicPerson)
+  : JSON.parse(previous.people);
+const peopleToken = (config, identity, draft, previous) => sign(config.secret, JSON.stringify([
+  "people", identity.csrf, draft.version, draft.doc, previous?.id || "", previous?.digest || "",
+]));
 const categoryKey = (name) => name.toLocaleLowerCase("it-IT");
 const categoryRows = (db) => db.all("SELECT id,name,archived,version,created,updated FROM diary_categories ORDER BY created,id");
 
@@ -87,7 +162,7 @@ async function preparation(db, config, identity, draft) {
   const source = await readTemplates();
   const doc = JSON.parse(draft.doc);
   const errors = publicationErrors(doc, source.slots);
-  const previous = await db.get("SELECT id,catalog,gallery FROM releases WHERE status='online' ORDER BY created DESC,updated DESC,id DESC LIMIT 1");
+  const previous = await db.get("SELECT id,digest,catalog,gallery,people FROM releases WHERE status='online' ORDER BY created DESC,updated DESC,id DESC LIMIT 1");
   const articles = previous ? JSON.parse(previous.catalog) : [];
   const category = doc.categoryId ? await db.get("SELECT id,name,archived,version FROM diary_categories WHERE id=?", doc.categoryId) : null;
   if (doc.categoryId && !category) errors.push("La categoria selezionata non esiste più.");
@@ -98,7 +173,8 @@ async function preparation(db, config, identity, draft) {
     identity.csrf, draft.id, draft.version, draft.doc, source.slots.map(({ key }) => key), previous?.id || "",
     category ? [category.id, category.name, category.archived, category.version] : null,
   ]));
-  return { source, doc, errors, articles, gallery: JSON.parse(previous?.gallery || "[]"), token, previous: previous?.id || "", date: existing?.date || Date.now() };
+  return { source, doc, errors, articles, gallery: JSON.parse(previous?.gallery || "[]"),
+    people: currentPeople(previous, source), token, previous: previous?.id || "", date: existing?.date || Date.now() };
 }
 
 function status(row) {
@@ -131,11 +207,12 @@ async function validateGallery(db, items) {
   return result;
 }
 
-async function enqueueSnapshot(config, db, { kind, draft, source, catalog, gallery, previous, releaseVersion = draft.version }) {
+async function enqueueSnapshot(config, db, { kind, draft, source, catalog, gallery, people, previous, releaseVersion = draft.version }) {
   if (await db.get("SELECT id FROM releases WHERE status='pending'")) throw new HttpError(409, "Un deploy è già in corso.");
+  if (!Array.isArray(people)) throw new Error("Il catalogo Persone corrente è richiesto per ogni snapshot.");
   const id = randomUUID();
   // A negative release version marks a retirement event and carries its single-use nonce without a schema migration.
-  const { archive, digest } = await makeSnapshot({ source, catalog, gallery, categories: await categoryRows(db), privacy: config.privacy,
+  const { archive, digest } = await makeSnapshot({ source, catalog, gallery, people, categories: await categoryRows(db), privacy: config.privacy,
     local: config.local, getMedia: async (id) => ({
       record: await db.get("SELECT * FROM media WHERE id=?", id), bytes: await readFile(webpFile(config, id)),
     }),
@@ -144,18 +221,18 @@ async function enqueueSnapshot(config, db, { kind, draft, source, catalog, galle
   await writeFile(path, archive, { flag: "wx", mode: 0o600 });
   const now = Date.now();
   const isArticle = kind === "article";
-  const table = isArticle ? "drafts" : "gallery_draft";
+  const table = isArticle ? "drafts" : kind === "gallery" ? "gallery_draft" : "people_draft";
   let result;
   try {
     result = await db.run(`INSERT OR IGNORE INTO releases
-      (id,kind,article,version,status,phase,catalog,gallery,digest,created,updated,next)
-      SELECT ?,?,?,?,'pending','queued',?,?,?,?,?,? FROM ${table}
+      (id,kind,article,version,status,phase,catalog,gallery,people,digest,created,updated,next)
+      SELECT ?,?,?,?,'pending','queued',?,?,?,?,?,?,? FROM ${table}
       WHERE id=? AND version=? AND COALESCE((
       SELECT id FROM releases WHERE status='online' ORDER BY created DESC,updated DESC,id DESC LIMIT 1
       ),'')=? AND (? >= 0 OR NOT EXISTS (
         SELECT 1 FROM releases WHERE article=? AND version=? AND kind='article'
       ))`, id, kind, isArticle ? draft.id : null, releaseVersion, JSON.stringify(catalog), JSON.stringify(gallery),
-      digest, now, now, now, draft.id, draft.version, previous, releaseVersion, draft.id, releaseVersion);
+      JSON.stringify(people), digest, now, now, now, draft.id, draft.version, previous, releaseVersion, draft.id, releaseVersion);
   } finally {
     if (!result?.changes) await unlink(path);
   }
@@ -169,14 +246,15 @@ async function retirementState(config, db, identity, draftId) {
     throw new HttpError(409, "Un deploy è già in corso. Attendi il suo esito prima di ritirare l’articolo.");
   }
   const draft = await getDraft(db, draftId);
-  const previous = await db.get("SELECT id,digest,catalog,gallery FROM releases WHERE status='online' ORDER BY created DESC,updated DESC,id DESC LIMIT 1");
+  const previous = await db.get("SELECT id,digest,catalog,gallery,people FROM releases WHERE status='online' ORDER BY created DESC,updated DESC,id DESC LIMIT 1");
   if (!previous) throw new HttpError(409, "Non c’è un rilascio online da cui ritirare l’articolo.");
   const catalog = JSON.parse(previous.catalog);
   const article = catalog.find((item) => item.id === draft.id);
   if (!article || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(article.doc?.slug || "")) {
     throw new HttpError(409, "L’articolo non è presente nel catalogo online corrente.");
   }
-  return { draft, previous, catalog, article, identity };
+  const source = await readTemplates();
+  return { draft, previous, catalog, article, identity, source, people: currentPeople(previous, source) };
 }
 
 function retirementToken(config, state, nonce) {
@@ -196,6 +274,100 @@ export async function mountStudio(app, config, db, auth) {
     auth.csrf(req, res, next);
   };
   api.use(checkChanges);
+
+  const peopleTemplate = (await readTemplates()).templates.get("chi-siamo.html");
+  await db.run("INSERT OR IGNORE INTO people_draft VALUES(1,1,?,?)",
+    JSON.stringify(legacyPeopleFromTemplate(peopleTemplate)), Date.now());
+
+  async function peopleState() {
+    const draft = await db.get("SELECT * FROM people_draft WHERE id=1");
+    const previous = await db.get("SELECT id,digest,catalog,gallery,people FROM releases WHERE status='online' ORDER BY created DESC,updated DESC,id DESC LIMIT 1");
+    const source = await readTemplates();
+    return { draft, previous, source, liveItems: currentPeople(previous, source) };
+  }
+
+  async function peopleView() {
+    const { draft, previous, liveItems } = await peopleState();
+    const latest = await db.get("SELECT status,version,note FROM releases WHERE kind='people' ORDER BY created DESC,updated DESC,id DESC LIMIT 1");
+    const liveById = new Map(liveItems.map((item) => [item.id, item]));
+    const items = JSON.parse(draft.doc).map((person) => {
+      const online = liveById.get(person.id);
+      const status = online
+        ? (person.retired ? "Online · ritiro in bozza" : JSON.stringify(publicPerson(person)) === JSON.stringify(publicPerson(online)) ? "Online" : "Online · modifiche in bozza")
+        : (person.retired ? "Ritirato" : "Bozza");
+      return { ...person, status, online: Boolean(online) };
+    });
+    for (const person of liveItems) {
+      if (!items.some((item) => item.id === person.id)) items.push({ ...person, retired: false, status: "Online", online: true });
+    }
+    return { version: draft.version, updated: draft.updated, items, liveItems, latest, release: previous?.id || "" };
+  }
+
+  api.get("/people", auth.owner, async (_req, res) => res.json(await peopleView()));
+  api.put("/people", auth.owner, async (req, res) => {
+    const { version, items: input } = req.body ?? {};
+    if (!Number.isSafeInteger(version) || version < 1) throw new HttpError(400, "Versione Persone non valida.");
+    const draft = await db.get("SELECT * FROM people_draft WHERE id=1");
+    if (version !== draft.version) throw new HttpError(409, "Le persone sono cambiate. Ricarica la sezione prima di salvare.");
+    const items = await validatePeople(db, input);
+    const existingIds = new Set(JSON.parse(draft.doc).map(({ id }) => id));
+    if ([...existingIds].some((id) => !items.some((person) => person.id === id))) {
+      throw new HttpError(409, "I profili esistenti non si eliminano dalla bozza. Usa Ritira dal sito per quelli online.");
+    }
+    const doc = JSON.stringify(items);
+    if (doc !== draft.doc) {
+      const saved = await db.run("UPDATE people_draft SET doc=?,version=version+1,updated=? WHERE id=1 AND version=?", doc, Date.now(), version);
+      if (!saved.changes) throw new HttpError(409, "Le persone sono cambiate durante il salvataggio. Ricarica la sezione.");
+    }
+    res.json(await peopleView());
+  });
+
+  let peopleUploads = 0;
+  api.post("/people/media", auth.owner, express.raw({ type: "application/octet-stream", limit: uploadLimit }), async (req, res) => {
+    await consumeLimit(db, "people-upload:" + req.identity.id, 60000, 12);
+    if (peopleUploads >= 2) throw new HttpError(429, "Caricamenti in corso. Riprova tra poco.");
+    peopleUploads++;
+    try { res.status(201).json(await upload(config, db, req.body, req.identity.id)); }
+    finally { peopleUploads--; }
+  });
+  api.get("/people/media/:id", auth.owner, async (req, res) => {
+    if (invalidId(req.params.id) || !await db.get("SELECT id FROM media WHERE id=?", req.params.id)) throw new HttpError(404, "Immagine non trovata.");
+    res.type("image/webp").send(await readFile(webpFile(config, req.params.id)));
+  });
+  api.get("/people/preview-asset", auth.owner, async (req, res) => {
+    const path = req.query.path;
+    if (!["assets/icons.svg", "assets/gatto-personale.webp", "assets/studio.webp"].includes(path)) throw new HttpError(404, "File non disponibile nell’anteprima.");
+    res.type(path.endsWith(".svg") ? "image/svg+xml" : "image/webp").send(await readFile(new URL(path, siteRoot)));
+  });
+
+  api.post("/people/prepare", auth.owner, async (req, res) => {
+    const { draft, previous } = await peopleState();
+    const items = await validatePeople(db, JSON.parse(draft.doc));
+    res.json({ version: draft.version, release: previous?.id || "", token: peopleToken(config, req.identity, draft, previous),
+      errors: peoplePublicationErrors(items), items });
+  });
+  api.post("/people/preview", auth.owner, async (req, res) => {
+    const { draft, previous, source } = await peopleState();
+    if (req.body?.version !== draft.version || !equal(req.body?.token || "", peopleToken(config, req.identity, draft, previous))) {
+      throw new HttpError(409, "Persone o catalogo online cambiati. Genera di nuovo l’anteprima.");
+    }
+    const items = await validatePeople(db, JSON.parse(draft.doc));
+    res.json({ html: renderPeoplePreview(source.templates.get("chi-siamo.html"), items.filter((person) => !person.retired)) });
+  });
+  api.post("/people/publish", auth.owner, async (req, res) => {
+    checkPublishing(config);
+    if (req.body?.confirm !== true) throw new HttpError(400, "Conferma esplicitamente la pubblicazione delle Persone.");
+    const { draft, previous, source } = await peopleState();
+    if (req.body?.version !== draft.version || !equal(req.body?.token || "", peopleToken(config, req.identity, draft, previous)) ||
+        req.body?.release !== (previous?.id || "")) throw new HttpError(409, "Persone o catalogo online cambiati. Genera un’altra anteprima.");
+    const items = await validatePeople(db, JSON.parse(draft.doc));
+    const errors = peoplePublicationErrors(items);
+    if (errors.length) throw new HttpError(422, errors.join(" "));
+    const id = await enqueueSnapshot(config, db, { kind: "people", draft, source,
+      catalog: JSON.parse(previous?.catalog || "[]"), gallery: JSON.parse(previous?.gallery || "[]"),
+      people: items.filter((person) => !person.retired).map(publicPerson), previous: previous?.id || "" });
+    res.status(202).json({ id, status: "In pubblicazione", simulated: config.local });
+  });
 
   api.get("/session", async (req, res) => {
     res.json({
@@ -388,7 +560,7 @@ export async function mountStudio(app, config, db, auth) {
       ...prepared.articles.filter((item) => item.id !== draft.id),
     ];
     const id = await enqueueSnapshot(config, db, { kind: "article", draft, catalog,
-      gallery: prepared.gallery, source: prepared.source, previous: prepared.previous });
+      gallery: prepared.gallery, people: prepared.people, source: prepared.source, previous: prepared.previous });
     res.status(202).json({ id, status: "In pubblicazione", simulated: config.local });
   });
 
@@ -410,17 +582,17 @@ export async function mountStudio(app, config, db, auth) {
     if (await db.get("SELECT id FROM releases WHERE article=? AND version=? AND kind='article'", state.draft.id, -nonce)) {
       throw new HttpError(409, "Questa conferma è già stata usata. Genera una nuova anteprima.");
     }
-    const source = await readTemplates();
     const catalog = state.catalog.filter((item) => item.id !== state.draft.id);
-    const id = await enqueueSnapshot(config, db, { kind: "article", draft: state.draft, source, catalog,
-      gallery: JSON.parse(state.previous.gallery || "[]"), previous: state.previous.id, releaseVersion: -nonce });
+    const id = await enqueueSnapshot(config, db, { kind: "article", draft: state.draft, source: state.source, catalog,
+      gallery: JSON.parse(state.previous.gallery || "[]"), people: state.people, previous: state.previous.id, releaseVersion: -nonce });
     res.status(202).json({ id, status: "In pubblicazione", simulated: config.local });
   });
 
   async function galleryState() {
     const draft = await db.get("SELECT * FROM gallery_draft WHERE id=1");
-    const previous = await db.get("SELECT id,catalog,gallery FROM releases WHERE status='online' ORDER BY created DESC,updated DESC,id DESC LIMIT 1");
-    return { draft, previous };
+    const previous = await db.get("SELECT id,catalog,gallery,people FROM releases WHERE status='online' ORDER BY created DESC,updated DESC,id DESC LIMIT 1");
+    const source = await readTemplates();
+    return { draft, previous, source, people: currentPeople(previous, source) };
   }
   async function galleryView() {
     const { draft, previous } = await galleryState();
@@ -475,12 +647,12 @@ export async function mountStudio(app, config, db, auth) {
   api.post("/gallery/publish", auth.owner, async (req, res) => {
     checkPublishing(config);
     if (req.body?.confirm !== true) throw new HttpError(400, "Conferma esplicitamente la pubblicazione.");
-    const { draft, previous } = await galleryState();
+    const { draft, previous, source, people } = await galleryState();
     if (req.body.version !== draft.version || !equal(req.body.token, galleryToken(req.identity, draft, previous))) {
       throw new HttpError(409, "Bozza o versione online cambiata. Genera un’altra anteprima.");
     }
     const gallery = await validateGallery(db, JSON.parse(draft.doc));
-    const id = await enqueueSnapshot(config, db, { kind: "gallery", draft, gallery, source: await readTemplates(),
+    const id = await enqueueSnapshot(config, db, { kind: "gallery", draft, gallery, source, people,
       catalog: JSON.parse(previous?.catalog || "[]"), previous: previous?.id || "" });
     res.status(202).json({ id, status: "In pubblicazione", simulated: config.local });
   });

@@ -69,6 +69,7 @@ export async function createService(config, hooks) {
   });
   app.get("/studio/admin.js", auth.session, async (_req, res) => res.type("js").send(await readFile(new URL("admin.js", studioFiles))));
   app.get("/studio/gallery.js", auth.session, async (_req, res) => res.type("js").send(await readFile(new URL("gallery.js", studioFiles))));
+  app.get("/studio/people.js", auth.session, auth.owner, async (_req, res) => res.type("js").send(await readFile(new URL("people.js", studioFiles))));
   app.get("/studio/response.mjs", auth.session, async (_req, res) => res.type("js").send(await readFile(new URL("response.mjs", studioFiles))));
   app.get("/studio/follower.js", async (_req, res) => res.type("js").send(await readFile(new URL("follower.js", studioFiles))));
   app.get("/studio/owner.js", auth.session, auth.owner, async (_req, res) => res.type("js").send(await readFile(new URL("owner.js", studioFiles))));
