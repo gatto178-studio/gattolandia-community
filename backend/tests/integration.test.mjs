@@ -11,7 +11,7 @@ import { unzipSync, zipSync } from "fflate";
 import sharp from "sharp";
 import { configuration, localConfig, localActors, publicOrigin } from "../src/config.mjs";
 import { createService } from "../src/server.mjs";
-import { publicFiles } from "../src/content.mjs";
+import { makeSnapshot, publicFiles, readTemplates } from "../src/content.mjs";
 import { RemoteError, issueFor, messageFor, networkAdapter, publicBugIssue } from "../src/integrations.mjs";
 import { contentFor } from "../src/newsletter.mjs";
 import { responseData } from "../admin/response.mjs";
@@ -20,6 +20,107 @@ import { announcementOutcome } from "../admin/owner.js";
 
 const work = resolve(process.env.GATTO_TEST_WORK || "data/community-verifications");
 await mkdir(work, { recursive: true });
+
+test("Diario e Aggiornamenti usano il catalogo pubblicato ordinato, senza duplicare il primo", async () => {
+  const source = await readTemplates();
+  const imageBytes = await sharp({ create: { width: 640, height: 360, channels: 3, background: "#456" } }).webp().toBuffer();
+  const mediaRecords = new Map();
+  const makeArticle = ({ title, slug, date, cover = true, slots = [] }) => {
+    const image = cover ? { id: randomUUID(), alt: `${title}: concept illustrativo`, caption: "Concept", width: "full", align: "center" } : null;
+    if (image) mediaRecords.set(image.id, { record: { width: 640, height: 360 }, bytes: imageBytes });
+    return { testOnly: false, date, doc: { title, slug, summary: `Sintesi di ${title}.`, author: "Autore approvato", cover: image,
+      slots, sections: [{ type: "markdown", body: "Testo di prova pubblicato." }] } };
+  };
+  const render = async (catalog) => {
+    const result = await makeSnapshot({ source, catalog, getMedia: async (id) => mediaRecords.get(id), local: false });
+    return Object.fromEntries(Object.entries(result.members).map(([path, bytes]) => [path, Buffer.from(bytes).toString("utf8")]));
+  };
+  const followBlock = "<h3 id=\"updates-diary-title\">Cronaca dei lavori</h3>";
+
+  const empty = await render([]);
+  assert.match(empty["diario.html"], /Non ci sono ancora articoli pubblicati/);
+  assert.doesNotMatch(empty["diario.html"], /diary-feature|diary-archive/);
+  assert.match(empty["segui.html"], /data-latest-update[\s\S]*Prossima verifica/);
+  assert.match(empty["segui.html"], new RegExp(followBlock.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  assert.ok(empty["assets/css/site.css"]);
+
+  const singleArticle = makeArticle({ title: "Una sola pubblicazione", slug: "una-sola-pubblicazione", date: 200 });
+  const single = await render([singleArticle]);
+  assert.equal((single["diario.html"].match(/<h2>Una sola pubblicazione<\/h2>/g) || []).length, 1);
+  assert.doesNotMatch(single["diario.html"], /<section class=\"diary-archive\"/);
+  assert.match(single["diario.html"], /assets\/diario\/[a-f0-9-]+\.webp/);
+  assert.match(single["segui.html"], /class=\"latest-update-card\"[\s\S]*Una sola pubblicazione[\s\S]*Leggi l’articolo/);
+  const singleImage = /<img src=\"(assets\/diario\/[^\"]+)\"/.exec(single["segui.html"]);
+  assert.ok(singleImage && single[singleImage[1]], "la copertina featured è presente nell’archivio esportato");
+
+  const slot = source.slots.find((item) => item.page === "index.html");
+  const older = makeArticle({ title: "Articolo precedente", slug: "articolo-precedente", date: 100, slots: [slot.key] });
+  const latest = makeArticle({ title: "Pubblicazione più recente", slug: "pubblicazione-recente", date: 300, cover: false });
+  const multiple = await render([older, latest]);
+  const diary = multiple["diario.html"];
+  const updates = multiple["segui.html"];
+  assert.match(diary, /<h2>Pubblicazione più recente<\/h2>/);
+  assert.match(diary, /<h2 id=\"archivio\">Archivio<\/h2>/);
+  assert.equal((diary.match(/<h2>Pubblicazione più recente<\/h2>/g) || []).length, 1);
+  assert.match(diary, /<h3><a href="diario\/articolo-precedente\.html">Articolo precedente<\/a><\/h3>/);
+  assert.doesNotMatch(diary.slice(diary.indexOf("<article class=\"diary-feature\">"), diary.indexOf("<section class=\"diary-archive\"")), /<img/,
+    "l’articolo più recente può non avere copertina senza generare un’immagine rotta");
+  assert.match(updates, /<h3>Pubblicazione più recente<\/h3>/);
+  assert.doesNotMatch(updates, /update-cover/);
+  assert.doesNotMatch(updates, /Articolo precedente/,
+    "lo slot Home dell’articolo vecchio non influenza l’ordinamento di Ultimo aggiornamento");
+  assert.match(diary, /diario\/articolo-precedente\.html/);
+  assert.ok(multiple["diario/articolo-precedente.html"]);
+  assert.ok(multiple["diario/pubblicazione-recente.html"]);
+  for (const match of diary.matchAll(/href=\"(diario\/[^\"]+\.html)\"/g)) assert.ok(multiple[match[1]], `href esportato valido: ${match[1]}`);
+  const oldCover = /<img src=\"(assets\/diario\/[^\"]+)\"/.exec(diary.slice(diary.indexOf("<section class=\"diary-archive\"")));
+  assert.ok(oldCover && multiple[oldCover[1]], "la miniatura dell’articolo precedente usa il media del catalogo");
+  assert.match(multiple["diario/pubblicazione-recente.html"], /href=\"\.\.\/diario\.html\"/,
+    "il percorso del footer resta relativo nella pagina annidata dell’articolo");
+  for (const page of ["index.html", "mondo.html", "roadmap.html", "diario.html", "galleria.html", "chi-siamo.html", "collabora.html", "privacy.html", "segui.html"]) {
+    assert.match(multiple[page], /href=\"diario\.html\"(?: aria-current=\"page\")?>Diario<\/a>/, `${page} ha il link Diario stabile nel footer`);
+    assert.doesNotMatch(multiple[page], /senza tracciamento/);
+  }
+});
+
+test("Le copertine del Diario hanno un riquadro largo e l'Archivio resta compatto", async () => {
+  const source = await readTemplates();
+  const portraitBytes = await sharp({ create: { width: 600, height: 900, channels: 3, background: "#456" } }).webp().toBuffer();
+  const landscapeBytes = await sharp({ create: { width: 1600, height: 900, channels: 3, background: "#234" } }).webp().toBuffer();
+  const mediaRecords = new Map();
+  const makeArticle = ({ title, slug, date, orientation = "landscape" }) => {
+    const dimensions = orientation === "portrait" ? { width: 600, height: 900 } : { width: 1600, height: 900 };
+    const bytes = orientation === "portrait" ? portraitBytes : landscapeBytes;
+    const cover = orientation === "none" ? null : { id: randomUUID(), alt: `${title}: media di prova`, caption: "Media di prova", width: "full", align: "center" };
+    if (cover) mediaRecords.set(cover.id, { record: dimensions, bytes });
+    return { testOnly: false, date, doc: { title, slug, summary: `Sintesi di ${title}.`, author: "Autore approvato", cover,
+      slots: [], sections: [{ type: "markdown", body: "Contenuto di prova." }] } };
+  };
+  const result = await makeSnapshot({
+    source,
+    catalog: [
+      makeArticle({ title: "Copertina verticale", slug: "copertina-verticale", date: 100, orientation: "portrait" }),
+      makeArticle({ title: "Senza copertina", slug: "senza-copertina", date: 200, orientation: "none" }),
+      makeArticle({ title: "Copertina orizzontale", slug: "copertina-orizzontale", date: 300, orientation: "landscape" }),
+    ],
+    getMedia: async (id) => mediaRecords.get(id),
+    local: false,
+  });
+  const html = Buffer.from(result.members["diario.html"]).toString("utf8");
+  const updates = Buffer.from(result.members["segui.html"]).toString("utf8");
+  const css = Buffer.from(result.members["assets/css/site.css"]).toString("utf8");
+
+  assert.match(html, /class="diary-feature-media"[\s\S]*width="1600" height="900"/);
+  assert.match(html, /class="diary-card has-cover"[\s\S]*width="600" height="900"/);
+  assert.match(html, /<article class="diary-card">\s*<div class="diary-card-copy">[\s\S]*Senza copertina/,
+    "l'articolo senza copertina occupa la colonna testuale senza uno slot immagine vuoto");
+  assert.match(updates, /class="update-cover"[\s\S]*width="1600" height="900"/);
+  assert.match(css, /\.diary-feature-media > \.diary-cover \{[^}]*aspect-ratio: 16 \/ 9;/);
+  assert.match(css, /\.diary-feature-media > \.diary-cover img \{[^}]*height: 100%;[^}]*object-fit: contain;/);
+  assert.match(css, /\.diary-card\.has-cover \{ grid-template-columns: minmax\(0, 12rem\) minmax\(0, 1fr\); \}/);
+  assert.match(css, /\.update-cover \.diary-cover img \{ width: 100%; aspect-ratio: 16 \/ 9; object-fit: cover;/,
+    "la copertina larga di Aggiornamenti conserva il comportamento esistente");
+});
 
 async function eventually(poll, label) {
   for (let i = 0; i < 160; i++) {
