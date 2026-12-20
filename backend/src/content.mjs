@@ -204,6 +204,13 @@ export async function makeSnapshot({ source, catalog, gallery = [], getMedia, pr
   const articlePaths = [];
   const measures = new Set();
   const order = [...catalog].sort((a, b) => b.date - a.date);
+  const firstProofArticle = order.find((article) => article.doc.slug === "prima-prova-foce-orientale");
+  const firstProofHref = firstProofArticle ? `diario/${firstProofArticle.doc.slug}.html` : "";
+  const firstProofImage = firstProofArticle?.doc.sections.find((section) => section.type === "image");
+  const homeFeaturedSlot = source.slots.find((slot) => slot.page === "index.html" && slot.id === "home-ultimo");
+  const homeFeaturedArticle = homeFeaturedSlot
+    ? order.find((article) => article.doc.slots.includes(homeFeaturedSlot.key))
+    : null;
   const localAsset = (id) => `assets/diario/${id}.webp`;
   const media = new Map();
   for (const article of order) {
@@ -231,7 +238,7 @@ export async function makeSnapshot({ source, catalog, gallery = [], getMedia, pr
     if (!record || !bytes?.length) throw new Error("Immagine Galleria non disponibile.");
     const path = `assets/galleria/${item.id}.webp`;
     files[path] = new Uint8Array(bytes);
-    album.push({ ...item, html: `<figure><a href="${path}"><img src="${path}" alt="${escape(item.alt)}" width="${record.width}" height="${record.height}" loading="lazy"></a><figcaption>${item.kind === "game" ? "Screenshot di gioco" : "Concept"}${item.caption ? " · " + escape(item.caption) : ""}</figcaption></figure>` });
+    album.push({ ...item, path, record, html: `<figure><a href="${path}"><img src="${path}" alt="${escape(item.alt)}" width="${record.width}" height="${record.height}" loading="lazy"></a><figcaption>${item.kind === "game" ? "Screenshot di gioco" : "Concept"}${item.caption ? " · " + escape(item.caption) : ""}</figcaption></figure>` });
   }
 
   for (const [path, html] of source.templates) {
@@ -239,8 +246,49 @@ export async function makeSnapshot({ source, catalog, gallery = [], getMedia, pr
     const canonical = publicOrigin + "/" + (path === "index.html" ? "" : path);
     $('link[rel="canonical"]').attr("href", canonical);
     $('meta[property="og:url"]').attr("content", canonical);
-    if (path === "index.html" && order.length) {
-      $("[data-home-focus] [data-weekly]").append(`<a class="text-link" href="diario/${order[0].doc.slug}.html">Ultimo articolo: ${escape(order[0].doc.title)}</a>`);
+    if (path === "index.html" || path === "roadmap.html") {
+      const focusLink = $("[data-focus-article]");
+      if (firstProofArticle) focusLink.attr("href", firstProofHref).removeAttr("hidden");
+      else focusLink.closest("p").remove();
+    }
+    if (path === "index.html") {
+      const proof = $("[data-home-game-proof]");
+      if (firstProofArticle) {
+        proof.removeAttr("hidden");
+        proof.find("[data-home-game-proof-link]").attr("href", firstProofHref);
+        if (firstProofImage) {
+          const record = media.get(firstProofImage.id);
+          const imagePath = localAsset(firstProofImage.id);
+          proof.find("[data-home-game-proof-media]").html(`<figure class="home-game-proof-figure">
+            <a href="${firstProofHref}" aria-label="Apri la prima prova in gioco nel Diario"><img src="${imagePath}" alt="${escape(firstProofImage.alt)}" width="${record.width}" height="${record.height}" loading="lazy"></a>
+            <figcaption>Prova in gioco · mondo di test</figcaption>
+          </figure>`);
+        } else {
+          proof.addClass("home-game-proof-text-only");
+          proof.find("[data-home-game-proof-media]").remove();
+        }
+      } else {
+        proof.remove();
+      }
+
+      if (homeFeaturedArticle) {
+        $("[data-home-featured]").removeAttr("hidden");
+        if (order[0]?.doc.slug === homeFeaturedArticle.doc.slug) $("[data-home-featured-latest]").removeAttr("hidden");
+        else $("[data-home-featured-latest]").remove();
+      } else {
+        $("[data-home-featured]").remove();
+      }
+      const [latest] = order;
+      const homeLatest = $("[data-home-latest]");
+      if (latest && latest.doc.slug !== homeFeaturedArticle?.doc.slug) {
+        const href = `diario/${latest.doc.slug}.html`;
+        homeLatest.removeAttr("hidden").html(`<p class="eyebrow">Ultimo articolo pubblicato</p>
+          <div class="home-diary-latest-copy">${when(latest.date)}
+            <h3><a href="${href}">${escape(latest.doc.title)}</a></h3>
+            <p>${escape(latest.doc.summary)}</p>
+            <a class="text-link" href="${href}">Leggi l’articolo</a>
+          </div>`);
+      } else homeLatest.remove();
     }
     if (path === "segui.html") {
       const [latest] = order;
@@ -297,8 +345,21 @@ export async function makeSnapshot({ source, catalog, gallery = [], getMedia, pr
       $("[data-gallery-game]").append(game.map((item) => item.html).join(""));
     }
     if (path === "mondo.html") {
-      const estuary = album.filter((item) => item.estuary);
-      if (estuary.length) $("[data-gallery-estuary]").append('<h3>Prova in gioco della foce</h3>' + estuary.map((item) => item.html).join(""));
+      const estuary = album.find((item) => item.kind === "game" && item.estuary);
+      if (estuary) {
+        $("[data-gallery-estuary]").html(`<h3>Prova in gioco della foce</h3>
+          <figure class="estuary-game-figure"><a href="${estuary.path}" aria-label="Apri lo screenshot della foce nel mondo di test">
+            <img src="${estuary.path}" alt="${escape(estuary.alt)}" width="${estuary.record.width}" height="${estuary.record.height}" loading="lazy">
+          </a><figcaption>Prova in gioco · mondo di test${estuary.caption ? " · " + escape(estuary.caption) : ""}</figcaption></figure>`);
+      } else if (firstProofArticle) {
+        $("[data-gallery-estuary]").html(`<div class="estuary-article-link">
+          <p class="eyebrow">Dal Diario</p>
+          <p>La prova in gioco della foce è raccontata nel Diario.</p>
+          <a class="text-link" href="${firstProofHref}">Leggi la prima prova in gioco <span aria-hidden="true">→</span></a>
+        </div>`);
+      } else {
+        $(".estuary-comparison").addClass("estuary-comparison-concept-only");
+      }
     }
     files[path] = $.html();
   }

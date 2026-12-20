@@ -83,6 +83,112 @@ test("Diario e Aggiornamenti usano il catalogo pubblicato ordinato, senza duplic
   }
 });
 
+test("Home, Mondo, Roadmap e Collabora distinguono prove, Diario, avvisi e candidatura", async () => {
+  const source = await readTemplates();
+  const screenshotBytes = await sharp({ create: { width: 1680, height: 945, channels: 3, background: "#456" } }).webp().toBuffer();
+  const mediaRecords = new Map();
+  const makeArticle = ({ title, slug, date, image = true, slots = [] }) => {
+    const proof = image ? {
+      id: randomUUID(), alt: "Screenshot della foce orientale nel mondo di test", caption: "Foce orientale",
+      width: "full", align: "center",
+    } : null;
+    if (proof) mediaRecords.set(proof.id, { record: { width: 1680, height: 945 }, bytes: screenshotBytes });
+    return {
+      testOnly: false,
+      date,
+      doc: {
+        title, slug, summary: `Sintesi di ${title}.`, author: "Autore approvato", cover: null, slots,
+        sections: [
+          { type: "markdown", body: "La foce è stata provata in Minecraft." },
+          ...(proof ? [{ type: "image", ...proof }] : []),
+        ],
+      },
+    };
+  };
+  const render = async (catalog, gallery = []) => makeSnapshot({
+    source,
+    catalog,
+    gallery,
+    getMedia: async (id) => mediaRecords.get(id),
+    local: false,
+  });
+  const html = (snapshot, path) => Buffer.from(snapshot.members[path]).toString("utf8");
+  const targetSlug = "prima-prova-foce-orientale";
+  const slot = source.slots.find((item) => item.page === "index.html" && item.id === "home-ultimo");
+
+  const empty = await render([]);
+  assert.doesNotMatch(html(empty, "index.html"), /data-home-game-proof|data-focus-article/,
+    "senza l’articolo pubblicato non restano CTA o media della prova vuoti");
+  assert.match(html(empty, "mondo.html"), /mondo-023\.webp/);
+  assert.doesNotMatch(html(empty, "mondo.html"), /estuary-game-figure|estuary-article-link/);
+
+  const proof = makeArticle({ title: "La prima prova in gioco", slug: targetSlug, date: 300, slots: [slot.key] });
+  const one = await render([proof]);
+  const home = html(one, "index.html");
+  const roadmap = html(one, "roadmap.html");
+  const mondo = html(one, "mondo.html");
+  const proofImage = proof.doc.sections.find((section) => section.type === "image");
+  const proofPath = `assets/diario/${proofImage.id}.webp`;
+  assert.ok(one.members[proofPath], "lo screenshot del catalogo viene incluso nello snapshot");
+  assert.match(home, new RegExp(`<a[^>]*href="diario/${targetSlug}\\.html"[^>]*>Guarda la prima prova in gioco</a>`));
+  assert.match(home, new RegExp(`src="${proofPath}"`));
+  assert.equal((home.match(/Prova in gioco · mondo di test/g) || []).length, 1);
+  assert.match(home, /<p[^>]*data-home-featured-latest[^>]*>È anche l’ultimo articolo pubblicato\./);
+  assert.doesNotMatch(home, /data-home-latest/,
+    "slot e ultimo articolo coincidono: non vengono mostrate due schede uguali");
+  assert.match(home, /class="eyebrow">Focus attuale/);
+  assert.match(home, new RegExp(`data-focus-article[^>]*href="diario/${targetSlug}\\.html"`));
+  assert.match(roadmap, new RegExp(`data-focus-article[^>]*href="diario/${targetSlug}\\.html"`));
+  assert.doesNotMatch(roadmap, /datetime="2026-12-15"/,
+    "il testo aggiornato non eredita una data non verificata");
+  assert.match(mondo, /Concept · Dalla costa alla foce orientale/);
+  assert.match(mondo, new RegExp(`href="diario/${targetSlug}\\.html"`),
+    "senza immagine Galleria marcata per la foce, resta il collegamento al Diario");
+  assert.match(mondo, /estuary-article-link/);
+  assert.ok(new URL(`diario/${targetSlug}.html`, "https://gattolandia.gattogamer178.it/gattolandia-community/").pathname
+    .startsWith("/gattolandia-community/diario/"), "il permalink relativo funziona sotto il prefisso Pages");
+  const collabora = html(one, "collabora.html");
+  assert.match(collabora, /href="#candidature-titolo">Candidati al team/);
+  assert.match(collabora, /href="#suggerimenti">Proponi un suggerimento/);
+  assert.match(collabora, /href="#bug-vetrina">Segnala un bug del sito/);
+  assert.match(collabora, /non è una candidatura per sviluppare la vetrina del sito/);
+
+  const olderSlot = makeArticle({ title: "Evidenza scelta in Studio", slug: "evidenza-studio", date: 100, image: false, slots: [slot.key] });
+  const newer = makeArticle({ title: "La prima prova in gioco", slug: targetSlug, date: 300 });
+  const distinct = await render([olderSlot, newer]);
+  const distinctHome = html(distinct, "index.html");
+  assert.match(distinctHome, /Evidenza scelta in Studio/);
+  assert.match(distinctHome, /Ultimo articolo pubblicato/);
+  assert.match(distinctHome, new RegExp(`<h3><a href="diario/${targetSlug}\\.html">La prima prova in gioco</a></h3>`));
+  assert.match(html(distinct, "segui.html"), /<h3>La prima prova in gioco<\/h3>/,
+    "Aggiornamenti segue l’ordine del catalogo e ignora la selezione dello slot Home");
+
+  const noArticleImage = makeArticle({ title: "La prima prova in gioco", slug: targetSlug, date: 300, image: false });
+  const textOnly = await render([noArticleImage]);
+  const textOnlyHome = html(textOnly, "index.html");
+  assert.match(textOnlyHome, new RegExp(`data-home-game-proof[^>]*>[\\s\\S]*href="diario/${targetSlug}\\.html"`));
+  assert.doesNotMatch(textOnlyHome, /home-game-proof-figure|data-home-game-proof-media/,
+    "senza immagine approvata resta solo il link testuale, senza riquadro vuoto");
+
+  const relatedGameId = randomUUID();
+  const unrelatedGameId = randomUUID();
+  mediaRecords.set(relatedGameId, { record: { width: 1680, height: 945 }, bytes: screenshotBytes });
+  mediaRecords.set(unrelatedGameId, { record: { width: 1680, height: 945 }, bytes: screenshotBytes });
+  const withGame = await render([proof], [
+    { id: unrelatedGameId, kind: "game", estuary: false, alt: "Immagine di un’altra zona", caption: "Altra zona" },
+    { id: relatedGameId, kind: "game", estuary: true, alt: "Foce orientale nel mondo di test", caption: "Prova approvata" },
+  ]);
+  const worldWithGame = html(withGame, "mondo.html");
+  const gamePath = `assets/galleria/${relatedGameId}.webp`;
+  assert.ok(withGame.members[gamePath], "lo screenshot Galleria marcato per la foce viene esportato");
+  assert.match(worldWithGame, /Concept · Dalla costa alla foce orientale/);
+  assert.match(worldWithGame, /Prova in gioco · mondo di test · Prova approvata/);
+  assert.match(worldWithGame, new RegExp(`href="${gamePath}"[\\s\\S]*src="${gamePath}"`),
+    "la prova in gioco resta apribile al file pubblico esportato");
+  assert.doesNotMatch(worldWithGame, new RegExp(unrelatedGameId),
+    "il Mondo non riusa screenshot di gioco non marcati per la foce");
+});
+
 test("Le copertine del Diario hanno un riquadro largo e l'Archivio resta compatto", async () => {
   const source = await readTemplates();
   const portraitBytes = await sharp({ create: { width: 600, height: 900, channels: 3, background: "#456" } }).webp().toBuffer();
@@ -512,7 +618,9 @@ test("NAS locale e snapshot statici", async (t) => {
     assert.match(article, /class="story-image custom center measure-pct65"[\s\S]*Prima immagine interna[\s\S]*Paragrafo fra le immagini[\s\S]*class="story-image custom right measure-px480"[\s\S]*Seconda immagine interna/);
     assert.match(article, /class="story-image medium center"/);
     assert.match(render("assets/diario/misure.css"), /width: 65%;[\s\S]*width: 480px;/);
-    assert.match(render("index.html"), /data-weekly[\s\S]*2026-12-15[\s\S]*Ultimo articolo:/);
+    assert.match(render("index.html"), /data-weekly[\s\S]*Focus attuale[\s\S]*Prossima verifica/);
+    assert.doesNotMatch(render("index.html"), /2026-12-15|Ultimo articolo:/,
+      "il focus della Roadmap non mostra una data superata o il link generico all’ultimo articolo");
     assert.match(render("diario/fixture-immaginaria.html"), /property="og:type" content="article"/);
     assert.doesNotMatch(render("diario/fixture-immaginaria.html"), /<script>alert/);
     assert.doesNotMatch(Buffer.concat(Object.values(files).map((value) => Buffer.from(value))).toString("latin1"),
