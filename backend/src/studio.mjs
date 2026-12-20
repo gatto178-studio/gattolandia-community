@@ -359,9 +359,7 @@ export async function mountStudio(app, config, db, auth) {
     const previous = await db.get("SELECT id,catalog,gallery FROM releases WHERE status='online' ORDER BY created DESC,updated DESC,id DESC LIMIT 1");
     return { draft, previous };
   }
-  const galleryToken = (identity, draft, previous) => sign(config.secret,
-    JSON.stringify(["gallery", identity.csrf, draft.version, draft.doc, previous?.id || ""]));
-  api.get("/gallery", async (_req, res) => {
+  async function galleryView() {
     const { draft, previous } = await galleryState();
     const release = await db.get("SELECT status,version,note FROM releases WHERE kind='gallery' ORDER BY created DESC LIMIT 1");
     const items = JSON.parse(draft.doc);
@@ -371,7 +369,12 @@ export async function mountStudio(app, config, db, auth) {
     for (const row of await db.all("SELECT catalog,gallery FROM releases")) {
       collectMediaIds(JSON.parse(row.catalog || "[]"), used); collectMediaIds(JSON.parse(row.gallery || "[]"), used);
     }
-    res.json({ version: draft.version, items, liveItems, used: [...used], release });
+    return { version: draft.version, items, liveItems, used: [...used], release };
+  }
+  const galleryToken = (identity, draft, previous) => sign(config.secret,
+    JSON.stringify(["gallery", identity.csrf, draft.version, draft.doc, previous?.id || ""]));
+  api.get("/gallery", async (_req, res) => {
+    res.json(await galleryView());
   });
   api.put("/gallery", async (req, res) => {
     const { version, items } = req.body ?? {};
@@ -379,7 +382,7 @@ export async function mountStudio(app, config, db, auth) {
     const gallery = await validateGallery(db, items);
     const saved = await db.run("UPDATE gallery_draft SET doc=?,version=version+1 WHERE id=1 AND version=?", JSON.stringify(gallery), version ?? null);
     if (!saved.changes) throw new HttpError(409, "La bozza Galleria è cambiata. Riaprila prima di salvare.");
-    res.json({ items: gallery, version: version + 1 });
+    res.json(await galleryView());
   });
   api.post("/gallery/:id/trash", auth.owner, async (req, res) => {
     const { id } = req.params;
