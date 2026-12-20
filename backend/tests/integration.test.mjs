@@ -251,9 +251,14 @@ test("cestini Studio e archivio owner usano stato/versione correnti senza migraz
     });
     const gallery = (await owner("/api/studio/gallery")).value;
     const item = { id: uploaded.value.id, kind: "concept", alt: "Immagine di prova", caption: "", estuary: false };
-    assert.equal((await owner("/api/studio/gallery", {
+    const saved = await owner("/api/studio/gallery", {
       method: "PUT", data: { version: gallery.version, items: [item] },
-    })).status, 200);
+    });
+    assert.equal(saved.status, 200);
+    assert.deepEqual(saved.value.items, [item]);
+    assert.deepEqual(saved.value.liveItems, [], "la PUT mantiene il catalogo online nella risposta completa");
+    assert.ok(Array.isArray(saved.value.used), "la PUT restituisce i media protetti dallo stato esistente");
+    assert.equal(saved.value.version, gallery.version + 1);
     const savedGallery = (await owner("/api/studio/gallery")).value;
     const sharedArticle = randomUUID();
     const sharedDoc = JSON.stringify({ cover: { id: item.id } });
@@ -644,7 +649,11 @@ test("NAS locale e snapshot statici", async (t) => {
     assert.equal((await api(service)(path)).status, 401);
     assert.equal((await owner(path, { method: "PUT", data: { version: state.version, items: [{ ...item, id: randomUUID() }] } })).status, 400);
     assert.equal((await owner(path, { method: "PUT", data: { version: state.version, items: [item] }, headers: { "X-CSRF-Token": "invalid" } })).status, 403);
-    assert.equal((await owner(path, { method: "PUT", data: { version: state.version, items: [item] } })).status, 200);
+    const saved = await owner(path, { method: "PUT", data: { version: state.version, items: [item] } });
+    assert.equal(saved.status, 200);
+    assert.deepEqual(saved.value.items, [item]);
+    assert.deepEqual(saved.value.liveItems, [], "il salvataggio iniziale restituisce una vista completa");
+    assert.ok(Array.isArray(saved.value.used));
     const editorGallery = api(service, await login(service, "editor"));
     assert.equal((await editorGallery(path + "/prepare", { method: "POST" })).status, 403);
     assert.equal((await editorGallery(path + "/publish", { method: "POST", data: { confirm: true } })).status, 403);
@@ -656,8 +665,35 @@ test("NAS locale e snapshot statici", async (t) => {
     await eventually(async () => (await service.db.get("SELECT status FROM releases WHERE id=?", response.value.id)).status === "online", "Galleria online simulata");
     const liveGallery = (await owner("/api/studio/gallery")).value;
     assert.ok(liveGallery.liveItems.some((entry) => entry.id === cover.id));
+    const additionalMedia = await owner("/api/studio/media", {
+      method: "POST", body: await sharp({ create: { width: 48, height: 32, channels: 3, background: "#247b71" } }).png().toBuffer(),
+      headers: { "Content-Type": "application/octet-stream" },
+    });
+    assert.equal(additionalMedia.status, 201);
+    const draftItem = { id: additionalMedia.value.id, kind: "concept", caption: "Nuova bozza", alt: "Concept appena aggiunto", estuary: false };
+    const staged = await owner(path, {
+      method: "PUT", data: { version: liveGallery.version, items: [...liveGallery.items, draftItem] },
+    });
+    assert.equal(staged.status, 200);
+    assert.equal(staged.value.items.length, liveGallery.items.length + 1);
+    assert.equal(staged.value.liveItems.length, liveGallery.liveItems.length);
+    assert.ok(staged.value.liveItems.some((entry) => entry.id === cover.id));
+    assert.ok(staged.value.items.some((entry) => entry.id === draftItem.id));
+    assert.ok(staged.value.used.includes(cover.id));
+    assert.equal(staged.value.release.status, "online");
+    assert.equal(staged.value.version, liveGallery.version + 1);
+    const releasesBeforePreview = (await service.db.get("SELECT COUNT(*) AS n FROM releases")).n;
+    const preview = (await owner(path + "/prepare", { method: "POST" })).value;
+    assert.equal(preview.items.length, staged.value.items.length);
+    assert.ok(preview.items.some((entry) => entry.id === cover.id));
+    assert.ok(preview.items.some((entry) => entry.id === draftItem.id));
+    assert.equal(preview.version, staged.value.version);
+    assert.equal((await service.db.get("SELECT version FROM gallery_draft WHERE id=1")).version, staged.value.version,
+      "l’anteprima non salva di nuovo una bozza già pulita né incrementa la versione");
+    assert.equal((await service.db.get("SELECT COUNT(*) AS n FROM releases")).n, releasesBeforePreview,
+      "l’anteprima non accoda una release prima della conferma");
     assert.equal((await owner("/api/studio/gallery/" + cover.id + "/trash", {
-      method: "POST", data: { version: liveGallery.version, confirm: true },
+      method: "POST", data: { version: staged.value.version, confirm: true },
     })).status, 409, "un elemento online non entra nel cestino");
     const exported = unzipSync((await api(service)("/local/export.zip")).value);
     assert.ok(exported["diario/fixture-immaginaria.html"]);

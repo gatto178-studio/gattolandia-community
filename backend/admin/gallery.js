@@ -170,6 +170,10 @@ export function mountGallery({ studio, identity, confirmAction }) {
     }
   }
   const save = async () => {
+    if (!dirty) {
+      status.textContent = "La bozza Galleria è già aggiornata.";
+      return;
+    }
     invalidate();
     draft = await studio("/gallery", { method: "PUT", data: { version: draft.version, items: draft.items } });
     dirty = false;
@@ -214,7 +218,12 @@ export function mountGallery({ studio, identity, confirmAction }) {
     render();
   });
   get("prepare").onclick = action(async () => {
-    await save();
+    invalidate();
+    if (dirty) await save();
+    else {
+      draft = await studio("/gallery");
+      render();
+    }
     prepared = await studio("/gallery/prepare", { method: "POST" });
     get("preview").replaceChildren(...prepared.items.map((item) => {
       const figure = document.createElement("figure");
