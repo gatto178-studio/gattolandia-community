@@ -871,3 +871,75 @@ figcaption { color: var(--muted); font-size: .79rem; }
 .gallery-lightbox img { margin-inline: auto; max-width: 100%; max-height: 73dvh; object-fit: contain; }
 .gallery-lightbox figcaption { margin-top: .5rem; overflow-wrap: anywhere; }
 body:has(.gallery-lightbox[open]) { overflow: hidden; }
+
+.home-game-proof {
+  display: grid;
+  grid-template-columns: minmax(0, .72fr) minmax(0, 1.28fr);
+  gap: clamp(1.25rem, 4vw, 4rem);
+  align-items: center;
+  border-block-end: 1px solid var(--line);
+}
+.home-game-proof-copy { max-width: 46ch; }
+.home-game-proof-copy h2 { font-size: clamp(1.65rem, 3.2vw, 2.7rem); }
+.home-game-proof-copy > p:not(.eyebrow) { color: var(--muted); }
+.home-game-proof-figure { margin: 0; min-width: 0; }
+.home-game-proof-figure a { display: block; }
+.home-game-proof-figure img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: .65rem;
+}
+.home-game-proof-figure figcaption { margin-block-start: .55rem; color: var(--muted); }
+.home-game-proof-text-only { grid-template-columns: minmax(0, 1fr); }
+.home-diary-entries {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  gap: clamp(1rem, 3vw, 2rem);
+  margin-block-start: 1.1rem;
+}
+.home-diary-entries:empty { display: none; }
+.home-diary-featured, .home-diary-latest { min-width: 0; padding-block-start: .85rem; border-block-start: 1px solid var(--line); }
+.home-diary-featured .slot-entry { display: grid; gap: .45rem; }
+.home-diary-featured .slot-entry time, .home-diary-latest-copy time { color: var(--amber); font-size: .9rem; }
+.home-diary-featured .slot-entry > .text-link, .home-diary-latest-copy h3 a { color: var(--ivory); font-size: clamp(1.2rem, 2vw, 1.55rem); font-weight: 850; }
+.home-diary-featured .slot-entry p, .home-diary-latest-copy p { color: var(--muted); }
+.home-diary-latest-copy { display: grid; gap: .45rem; }
+.home-diary-latest-copy h3 { margin: 0; }
+.home-diary-latest-copy h3 a { text-decoration: none; }
+.home-diary-latest-copy h3 a:hover { color: var(--amber); text-decoration: underline; text-underline-offset: .2em; }
+.home-diary-latest-note { margin-block-start: .65rem; color: var(--muted); font-size: .9rem; }
+.home-diary-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .8rem 1.1rem; margin-block-start: 1.2rem; }
+.home-diary-actions .button { margin: 0; }
+.estuary-comparison {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(1rem, 2.5vw, 2.2rem);
+  align-items: start;
+  min-width: 0;
+}
+.estuary-comparison .world-camera { width: 100%; margin-inline: 0; }
+.estuary-comparison-concept-only { grid-template-columns: minmax(0, 1fr); }
+.estuary-comparison-concept-only .world-camera { width: min(100%, 66rem, max(24rem, 104svh)); margin-inline: auto; }
+.estuary-proof { min-width: 0; margin: 0; }
+.estuary-proof h3 { margin-block: 0 .65rem; font-size: clamp(1.2rem, 2.2vw, 1.65rem); }
+.estuary-proof:empty { display: none; }
+.estuary-game-figure { margin: 0; }
+.estuary-game-figure a { display: block; }
+.estuary-game-figure img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: .65rem;
+}
+.estuary-game-figure figcaption { margin-block-start: .55rem; color: var(--ivory); }
+.estuary-article-link { max-width: 42ch; border-block-start: 1px solid var(--line); padding-block-start: .9rem; }
+.collaboration-shortcuts { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; margin-block-start: 1.15rem; }
+.collaboration-shortcuts .button { margin: 0; }
+@media (max-width: 52rem) {
+  .home-game-proof, .estuary-comparison { grid-template-columns: minmax(0, 1fr); }
+  .home-game-proof-copy { max-width: 56ch; }
+  .estuary-proof { margin-block-start: .2rem; }
+}

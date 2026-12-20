@@ -91,6 +91,15 @@
       <a class="down-link" href="#viaggio" aria-label="Vai alla mappa del viaggio"><span aria-hidden="true"></span></a>
       </div>
     </section>
+    <section class="shell chapter home-game-proof" data-home-game-proof aria-labelledby="home-game-proof-title" hidden>
+      <div class="home-game-proof-copy">
+        <p class="eyebrow">Prova in Minecraft</p>
+        <h2 id="home-game-proof-title">La prima prova della foce</h2>
+        <p>La foce orientale è stata provata in gioco. Nel Diario trovi il resoconto e le scelte di questa prova.</p>
+        <a class="button outline" data-home-game-proof-link>Guarda la prima prova in gioco</a>
+      </div>
+      <div data-home-game-proof-media></div>
+    </section>
     <section class="shell chapter chapter-world" aria-labelledby="mondo-titolo">
       <div class="prose">
         <h2 id="mondo-titolo">Un’isola fa da punto di partenza</h2>
@@ -116,17 +125,27 @@
     <section class="shell chapter home-diary" aria-labelledby="home-diary-title">
       <h2 id="home-diary-title">Diario di sviluppo</h2>
       <p>Un archivio delle prove, delle scelte e dei passi avanti del progetto.</p>
-      <div data-slot="home-ultimo" data-slot-label="Home · Ultimo aggiornamento" data-slot-version="1"></div>
-      <a class="text-link" href="segui.html#ultimo">Leggi l’ultimo aggiornamento <span aria-hidden="true">→</span></a>
+      <div class="home-diary-entries">
+        <article class="home-diary-featured" data-home-featured hidden>
+          <p class="eyebrow">In evidenza dal Diario</p>
+          <div data-slot="home-ultimo" data-slot-label="Home · In evidenza dal Diario" data-slot-version="1"></div>
+          <p class="home-diary-latest-note" data-home-featured-latest hidden>È anche l’ultimo articolo pubblicato.</p>
+        </article>
+        <article class="home-diary-latest" data-home-latest hidden></article>
+      </div>
+      <nav class="home-diary-actions" aria-label="Diario e avvisi">
+        <a class="button outline" href="diario.html">Sfoglia il Diario</a>
+        <a class="text-link" href="segui.html#avvisi-titolo">Ricevi gli aggiornamenti su Discord</a>
+      </nav>
     </section>
     <section class="participation" aria-labelledby="partecipazione">
       <div class="shell chapter">
         <h2 id="partecipazione">Il progetto cresce con chi ci lavora</h2>
         <div class="participation-grid">
           <article class="prose"><h3>Collabora</h3><p>Sviluppo, costruzioni, grafica, test e documentazione. Consulta i requisiti, la disponibilità delle candidature e i contatti.</p>
-            <a class="button outline" href="collabora.html">Requisiti e contatti</a></article>
+            <a class="button outline" href="collabora.html#candidature-titolo">Candidati al team</a></article>
           <article class="prose"><h3>Segui lo sviluppo</h3><p>Scopri che cosa è cambiato e quale prova viene dopo.</p>
-            <a class="button outline" href="segui.html">Vai agli aggiornamenti <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#bell"/></svg></a></article>
+            <a class="button outline" href="segui.html#avvisi-titolo">Ricevi gli aggiornamenti su Discord <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#bell"/></svg></a></article>
         </div>
       </div>
     </section>
