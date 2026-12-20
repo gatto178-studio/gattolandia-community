@@ -32,21 +32,25 @@ class SnapshotVerifier(unittest.TestCase):
                 extract(original + b"alterato", digest, Path(area) / "bad-hash")
             self.assertFalse((Path(area) / "bad-hash").exists())
 
-    def test_gallery_allowlist_accepts_only_uuid_webp_alongside_old_snapshot(self):
+    def test_gallery_and_diary_media_accept_only_uuid_webp_alongside_old_snapshot(self):
         with TemporaryDirectory(dir=self.data) as area:
             source = (self.data / "snapshot-fixture.zip").read_bytes()
-            valid = "assets/galleria/034d1d63-7c0f-47b3-9155-4099afb61d3a.webp"
-            for name in (valid, "assets/galleria/upload.html", "assets/galleria/../../config.yml"):
+            valid = [
+                "assets/galleria/034d1d63-7c0f-47b3-9155-4099afb61d3a.webp",
+                "assets/diario/134d1d63-7c0f-47b3-9155-4099afb61d3a.webp",
+            ]
+            invalid = ["assets/galleria/upload.html", "assets/galleria/../../config.yml", "assets/diario/not-an-id.webp"]
+            for name in (*valid, *invalid):
                 bundle = io.BytesIO()
                 with ZipFile(io.BytesIO(source)) as old, ZipFile(bundle, "w") as new:
                     for member in old.namelist():
                         new.writestr(member, old.read(member))
                     new.writestr(name, b"fixture")
                 archive = bundle.getvalue()
-                target = Path(area) / "album"
-                if name == valid:
+                target = Path(area) / ("diary" if "assets/diario/" in name else "album")
+                if name in valid:
                     extract(archive, hashlib.sha256(archive).hexdigest(), target)
-                    self.assertTrue((target / valid).is_file())
+                    self.assertTrue((target / name).is_file())
                 else:
                     with self.assertRaisesRegex(ValueError, "non pubblico"):
                         extract(archive, hashlib.sha256(archive).hexdigest(), target)

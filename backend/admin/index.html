@@ -58,6 +58,7 @@
             <label id="author-control" hidden>Autore pubblico <select id="author"></select></label>
             <p id="author-label"></p>
             <label>Sommario <textarea id="summary" maxlength="300" rows="2"></textarea></label>
+            <label>Categoria <select id="category-id"><option value="">Nessuna categoria</option></select></label>
           </div>
           <section class="editor-sections" aria-labelledby="sections-title">
             <div class="studio-controls">
@@ -80,6 +81,15 @@
             <ol id="revisions"></ol>
           </details>
         </div>
+        <section class="category-manager" id="category-manager" aria-labelledby="category-manager-title" hidden>
+          <h3 id="category-manager-title">Categorie del Diario</h3>
+          <form id="category-create-form" class="studio-controls">
+            <label>Nuova categoria <input id="category-new-name" maxlength="40" autocomplete="off" required></label>
+            <button class="studio-button" type="submit">Crea categoria</button>
+          </form>
+          <ul id="category-list" class="category-list"></ul>
+          <p id="category-status" role="status"></p>
+        </section>
         <section class="conflict" id="conflict" hidden aria-labelledby="conflict-title">
           <h3 id="conflict-title">Conflitto di salvataggio</h3>
           <p>Le modifiche in questa scheda sono ancora disponibili.</p>
@@ -200,6 +210,11 @@
     <h2 id="publish-title">Pubblica sul Diario</h2>
     <p>La revisione mostrata in anteprima sarà inclusa nello snapshot delle pagine pubbliche.</p>
     <p id="publish-note" role="status"></p>
+    <section class="publish-gallery-review" aria-labelledby="publish-gallery-title">
+      <h3 id="publish-gallery-title">Immagini di questo articolo</h3>
+      <p>Le immagini selezionate entreranno nella Galleria nello stesso snapshot dell’articolo.</p>
+      <ul id="publish-gallery-list"></ul>
+    </section>
     <label class="studio-check"><input type="checkbox" id="accept-publish"> Confermo la pubblicazione di questa revisione</label>
     <div class="studio-controls">
       <button type="button" class="studio-button" id="cancel-publish">Annulla</button>
@@ -212,6 +227,7 @@
       <img alt="" width="90" height="62">
       <label>Testo alternativo <input data-img-field="alt" maxlength="200"></label>
       <label>Didascalia <input data-img-field="caption" maxlength="240"></label>
+      <label class="gallery-toggle"><input data-img-field="inGallery" type="checkbox"> Mostra in Galleria</label>
       <label>Larghezza <select data-img-field="width"><option value="full">Intera</option><option value="medium">Media</option><option value="narrow">Stretta</option><option value="custom">Personalizzata</option></select></label>
       <label data-custom-size hidden>Misura <input type="number" min="1" max="100" step="1" inputmode="numeric"></label>
       <label data-custom-unit hidden>Unità <select><option value="%">%</option><option value="px">px</option></select></label>

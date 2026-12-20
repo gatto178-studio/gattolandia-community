@@ -337,3 +337,22 @@ stesso workflow per evitare di ripubblicare uno snapshot superato. Evitare
 dispatch manuali con UUID di vecchi snapshot. Il database ammette una sola
 pubblicazione pendente per volta e vincola la conferma all’ultimo catalogo
 online.
+
+## Categorie del Diario e immagini collegate alla Galleria (schema 5)
+
+Le categorie `Mondo`, `Sviluppo`, `Test` e `Annunci` vengono create dalla
+migrazione additiva 005. L’owner può gestire i nomi e archiviare o riattivare
+le categorie; l’ID resta stabile e gli articoli già assegnati conservano la
+loro categoria archiviata. Le immagini del Diario selezionate in Studio
+entrano nella Galleria nello stesso snapshot dell’articolo. Le immagini
+interne partono escluse, le nuove copertine selezionate. Il catalogo pubblicato
+è l’unica fonte: bozze, revisioni e immagini non selezionate non diventano
+schede pubbliche. I file condivisi con una voce manuale della Galleria non
+vengono copiati una seconda volta.
+
+Prima di aggiornare un backend con dati, attendere la fine dei rilasci e fare
+un backup coerente verificato del volume secondo la procedura sopra. Al primo
+avvio del backend aggiornato, SQLite applica 005 da schema 4 senza riscrivere
+bozze, revisioni, media o release. L’aggiornamento richiede una nuova immagine
+del backend e il riavvio controllato del solo servizio NAS; la vetrina statica
+non dipende dal NAS dopo il rilascio del nuovo snapshot Pages.
