@@ -11,7 +11,7 @@ import { unzipSync, zipSync } from "fflate";
 import sharp from "sharp";
 import { configuration, localConfig, localActors, publicOrigin } from "../src/config.mjs";
 import { createService } from "../src/server.mjs";
-import { makeSnapshot, publicFiles, readTemplates } from "../src/content.mjs";
+import { makeSnapshot, publicFiles, readTemplates, renderPeoplePreview } from "../src/content.mjs";
 import { RemoteError, issueFor, messageFor, networkAdapter, publicBugIssue } from "../src/integrations.mjs";
 import { contentFor } from "../src/newsletter.mjs";
 import { responseData } from "../admin/response.mjs";
@@ -541,6 +541,62 @@ test("Studio Persone è owner-only, pubblica con conferma e sopravvive ai rilasc
     assert.deepEqual((await api(service)("/local/export.zip")).value, previousArchive, "il deploy Pages fallito conserva lo snapshot online precedente byte per byte");
     assert.equal(retrySaved.status, 200);
   } finally { await service.stop(); }
+});
+
+test("i link social di Persone usano marchi locali ammessi o il nome in chiaro", async () => {
+  const source = await readTemplates();
+  const peopleEditor = await readFile(new URL("../admin/people.js", import.meta.url), "utf8");
+  for (const id of ["discord", "github", "x", "link"]) assert.match(peopleEditor, new RegExp(`social-${id}`));
+  for (const id of ["twitch", "youtube", "instagram", "tiktok"]) assert.doesNotMatch(peopleEditor, new RegExp(`social-${id}`));
+  assert.match(peopleEditor, /Twitch · solo nome/);
+  assert.match(peopleEditor, /YouTube · solo nome/);
+  assert.match(peopleEditor, /people-social-mark/);
+  const founderFallback = source.templates.get("chi-siamo.html");
+  assert.match(founderFallback, /data-profile-social="twitch"[^>]*target="_blank" rel="noopener noreferrer"/);
+  assert.match(founderFallback, /data-profile-social="discord"[^>]*target="_blank" rel="noopener noreferrer"/);
+  assert.match(founderFallback, /class="profile-social-icon profile-social-icon--discord" viewBox="0 0 64 48"/);
+  const person = {
+    id: "profilo-social-di-prova", name: "Profilo di prova", role: "Collaboratore", description: "Fixture locale.",
+    image: { type: "asset", src: "assets/gatto-personale.webp", alt: "Avatar di prova" },
+    age: null, ageVisible: false, retired: false,
+    socials: [
+      { icon: "twitch", label: "Canale test", url: "https://www.twitch.tv/test" },
+      { icon: "discord", label: "Discord", url: "https://discord.com/users/123456789012345678" },
+      { icon: "github", label: "", url: "https://github.com/profilo" },
+      { icon: "youtube", label: "Canale", url: "https://youtube.com/@profilo" },
+      { icon: "instagram", label: "", url: "https://instagram.com/profilo" },
+      { icon: "tiktok", label: "", url: "https://www.tiktok.com/@profilo" },
+      { icon: "x", label: "", url: "https://x.com/profilo" },
+      { icon: "link", label: "Sito personale", url: "https://example.com" },
+    ],
+  };
+  const preview = renderPeoplePreview(source.templates.get("chi-siamo.html"), [person]);
+  for (const id of ["discord", "github", "x"]) {
+    assert.match(preview, new RegExp(`/api/studio/people/preview-asset\\?path=assets%2Ficons\\.svg#social-${id}`), `l’anteprima Studio mostra ${id}`);
+  }
+  for (const id of ["twitch", "youtube", "instagram", "tiktok"]) assert.doesNotMatch(preview, new RegExp(`#social-${id}`));
+  for (const name of ["Twitch", "YouTube", "Instagram", "TikTok"]) assert.match(preview, new RegExp(name));
+  assert.match(preview, /aria-label="GitHub"/);
+  assert.match(preview, /aria-label="Discord"/);
+  assert.match(preview, /target="_blank" rel="noopener noreferrer"/);
+  assert.match(preview, /profile-social-icon--link/);
+
+  const snapshot = await makeSnapshot({ source, catalog: [], people: [person], getMedia: async () => undefined, local: false });
+  const about = Buffer.from(snapshot.members["chi-siamo.html"]).toString("utf8");
+  const sprite = Buffer.from(snapshot.members["assets/icons.svg"]).toString("utf8");
+  for (const id of ["discord", "github", "x"]) {
+    assert.match(about, new RegExp(`assets/icons\\.svg#social-${id}`), `l’export usa il simbolo locale ${id}`);
+    assert.match(sprite, new RegExp(`id="social-${id}"`));
+  }
+  for (const id of ["twitch", "youtube", "instagram", "tiktok"]) {
+    assert.doesNotMatch(about, new RegExp(`#social-${id}`));
+    assert.doesNotMatch(sprite, new RegExp(`id="social-${id}"`));
+  }
+  assert.match(about, /Twitch/);
+  assert.match(about, /YouTube/);
+  assert.match(about, /Instagram/);
+  assert.match(about, /TikTok/);
+  assert.doesNotMatch(sprite, /raw\.githubusercontent\.com|simpleicons\.org|brand\.twitch\.com/);
 });
 
 test("Categorie Diario: owner/editor, CSRF, versioni, archiviazione e anteprima senza release", async () => {

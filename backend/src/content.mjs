@@ -172,7 +172,12 @@ export function renderStory(doc, location, media) {
 
 const socialNames = Object.freeze({
   discord: "Discord", twitch: "Twitch", github: "GitHub", youtube: "YouTube",
-  instagram: "Instagram", tiktok: "TikTok", x: "X", link: "Link",
+  instagram: "Instagram", tiktok: "TikTok", x: "X", link: "Sito web",
+});
+const socialSymbols = new Set(["discord", "github", "x", "link"]);
+const socialVisibleNames = new Set(["discord", "twitch", "instagram", "tiktok", "x", "youtube"]);
+const socialViewBoxes = Object.freeze({
+  discord: "0 0 64 48", github: "0 0 98 96", x: "0 0 24 24", link: "0 0 24 24",
 });
 
 export function legacyPeopleFromTemplate(template) {
@@ -209,8 +214,16 @@ function renderPeopleCatalog(template, people, { preview = false } = {}) {
     const age = person.ageVisible && Number.isInteger(person.age) ? `, ${person.age} ${person.age === 1 ? "anno" : "anni"}` : "";
     const links = person.socials.length ? `<ul class="profile-links">${person.socials.map((social) => {
       const service = socialNames[social.icon];
-      const accessible = social.label ? `${service}: ${social.label}` : service;
-      return `<li><a href="${escape(social.url)}" target="_blank" rel="noopener noreferrer" aria-label="${escape(accessible)}"><svg class="profile-social-icon" aria-hidden="true"><use href="${icons(social.icon)}"></use></svg>${social.label ? `<span>${escape(social.label)}</span>` : ""}</a></li>`;
+      const label = String(social.label || "").trim();
+      const sameAsService = label.toLocaleLowerCase("it-IT") === service.toLocaleLowerCase("it-IT");
+      const accessible = label && !sameAsService ? `${service}: ${label}` : service;
+      const visible = socialVisibleNames.has(social.icon)
+        ? (label && !sameAsService ? `${service} · ${label}` : service)
+        : label;
+      const symbol = socialSymbols.has(social.icon)
+        ? `<svg class="profile-social-icon${social.icon === "discord" ? " profile-social-icon--discord" : ""}${social.icon === "link" ? " profile-social-icon--link" : ""}" viewBox="${socialViewBoxes[social.icon]}" aria-hidden="true"><use href="${icons(social.icon)}"></use></svg>`
+        : "";
+      return `<li><a href="${escape(social.url)}" target="_blank" rel="noopener noreferrer" aria-label="${escape(accessible)}">${symbol}${visible ? `<span>${escape(visible)}</span>` : ""}</a></li>`;
     }).join("")}</ul>` : "";
     const description = escape(person.description).replace(/\r?\n/g, "<br>");
     const image = person.image

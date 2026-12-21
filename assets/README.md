@@ -13,3 +13,5 @@ Le versioni WebP del sito derivano dagli originali qui sopra. Il riquadro del te
 La navigazione usa il wordmark voxel originale in una copia WebP ottimizzata. L’emblema Studio disponibile ha il fondo opaco, mentre il logo GG178 è l’avatar personale. CSS ritaglia gli avatar in cerchio senza alterare i PNG sorgente.
 
 Le icone `arrow-up-right`, `compass` e `bell` sono estratte da [Lucide](https://lucide.dev/) e raccolte in `icons.svg`. La licenza è in `LICENSE-Lucide.txt`.
+
+Le icone dei collegamenti ai profili social sono elencate in [SOCIAL-ICONS-SOURCES.md](SOCIAL-ICONS-SOURCES.md), con fonte, versione o data di acquisizione e limiti d’uso verificati.

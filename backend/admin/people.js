@@ -1,7 +1,15 @@
 import { responseData } from "/studio/response.mjs";
 
-const icons = Object.freeze({ discord: "Discord", twitch: "Twitch", github: "GitHub", youtube: "YouTube",
-  instagram: "Instagram", tiktok: "TikTok", x: "X", link: "Link" });
+const icons = Object.freeze({
+  discord: { label: "Discord", symbol: "social-discord", viewBox: "0 0 64 48" },
+  twitch: { label: "Twitch · solo nome" },
+  github: { label: "GitHub", symbol: "social-github", viewBox: "0 0 98 96" },
+  youtube: { label: "YouTube · solo nome" },
+  instagram: { label: "Instagram · solo nome" },
+  tiktok: { label: "TikTok · solo nome" },
+  x: { label: "X", symbol: "social-x", viewBox: "0 0 24 24" },
+  link: { label: "Sito web", symbol: "social-link", viewBox: "0 0 24 24", outline: true },
+});
 
 export function mountPeople({ studio, identity, safe, confirmAction }) {
   const get = (selector) => document.querySelector(selector);
@@ -74,12 +82,16 @@ export function mountPeople({ studio, identity, safe, confirmAction }) {
     const title = element("legend", "", `Collegamento ${index + 1}`);
     const icon = document.createElement("select");
     icon.setAttribute("aria-label", `Icona del collegamento ${index + 1}`);
-    for (const [value, name] of Object.entries(icons)) {
+    for (const [value, spec] of Object.entries(icons)) {
       const option = document.createElement("option");
       option.value = value;
-      option.textContent = name;
+      option.textContent = spec.label;
       icon.append(option);
     }
+    const iconChoice = element("span", "people-social-select");
+    const iconPreview = element("span", "people-social-mark");
+    iconPreview.setAttribute("aria-hidden", "true");
+    iconChoice.append(icon, iconPreview);
     const label = document.createElement("input");
     label.type = "text";
     label.maxLength = 48;
@@ -96,16 +108,33 @@ export function mountPeople({ studio, identity, safe, confirmAction }) {
     icon.value = person.socials[index].icon;
     label.value = person.socials[index].label;
     url.value = person.socials[index].url;
+    function renderIconPreview() {
+      const spec = icons[icon.value];
+      iconPreview.replaceChildren();
+      if (!spec.symbol) {
+        iconPreview.textContent = spec.label.replace(" · solo nome", "");
+        return;
+      }
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("viewBox", spec.viewBox);
+      svg.setAttribute("class", `profile-social-icon${icon.value === "discord" ? " profile-social-icon--discord" : ""}${spec.outline ? " profile-social-icon--link" : ""}`);
+      const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+      use.setAttribute("href", `/assets/icons.svg#${spec.symbol}`);
+      svg.append(use);
+      iconPreview.append(svg);
+    }
+    renderIconPreview();
     for (const [control, key] of [[icon, "icon"], [label, "label"], [url, "url"]]) {
       control.addEventListener("input", () => { person.socials[index][key] = control.value; dirtyState(); });
       control.addEventListener("change", () => { person.socials[index][key] = control.value; dirtyState(); });
     }
+    icon.addEventListener("change", renderIconPreview);
     const remove = button("Rimuovi", () => {
       person.socials.splice(index, 1);
       dirtyState();
       render();
     }, "studio-button danger-action", `Rimuovi collegamento ${index + 1} da ${person.name || "profilo"}`);
-    row.append(title, field("Icona", icon), field("Testo visibile", label), field("URL HTTPS", url), remove);
+    row.append(title, field("Icona", iconChoice, "people-social-icon-choice"), field("Testo visibile", label), field("URL HTTPS", url), remove);
     return row;
   }
 

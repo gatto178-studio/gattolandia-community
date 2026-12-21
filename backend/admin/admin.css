@@ -233,6 +233,12 @@
 .people-socials h3 { margin-block: 0 .45rem; }
 .people-social-row { min-width: 0; margin: .55rem 0; padding: .65rem; border: 1px solid var(--line); display: grid; grid-template-columns: minmax(8rem, .75fr) minmax(10rem, 1fr) minmax(15rem, 1.5fr) auto; align-items: end; gap: .55rem; }
 .people-social-row legend { padding-inline: .35rem; color: var(--muted); font-size: .85rem; }
+.people-social-icon-choice { display: flex; flex-direction: column; gap: .3rem; }
+.people-social-select { display: flex; min-width: 0; align-items: center; gap: .5rem; }
+.people-social-select select { min-width: 0; flex: 1 1 auto; }
+.people-social-mark { width: 1.7rem; height: 1.7rem; flex: 0 0 1.7rem; display: grid; place-items: center; overflow: hidden; color: var(--ivory); font-size: .75rem; font-weight: 700; }
+.people-social-mark .profile-social-icon { width: 1.35rem; height: 1.35rem; }
+.people-social-mark .profile-social-icon--discord { width: 1.8rem; }
 .people-social-row > button { white-space: nowrap; }
 .people-card-actions { justify-content: flex-end; margin-block-start: .8rem; }
 .people-review { margin-block: 1.2rem; padding: clamp(.85rem, 1.5vw, 1.3rem); border: 1px solid var(--gold-line); background: var(--surface); }
