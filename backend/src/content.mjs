@@ -175,7 +175,7 @@ const socialNames = Object.freeze({
   instagram: "Instagram", tiktok: "TikTok", x: "X", link: "Sito web",
 });
 const socialSymbols = new Set(["discord", "github", "x", "link", "twitch", "instagram", "youtube", "tiktok"]);
-const socialVisibleNames = new Set(["discord", "twitch", "instagram", "tiktok", "x", "youtube"]);
+const peopleAssetVersion = "people-social-2";
 const socialViewBoxes = Object.freeze({
   discord: "0 0 64 48", github: "0 0 98 96", x: "0 0 24 24", link: "0 0 24 24", twitch: "0 0 24 24", instagram: "0 0 24 24", youtube: "0 0 24 24", tiktok: "0 0 24 24",
 });
@@ -208,8 +208,8 @@ function renderPeopleCatalog(template, people, { preview = false } = {}) {
     ? (preview ? `/api/studio/people/media/${image.id}` : `assets/persone/${image.id}.webp`)
     : (preview ? `/api/studio/people/preview-asset?path=${encodeURIComponent(image.src)}` : image.src);
   const icons = (icon) => preview
-    ? `/api/studio/people/preview-asset?path=${encodeURIComponent("assets/icons.svg")}#social-${icon}`
-    : `assets/icons.svg#social-${icon}`;
+    ? `/api/studio/people/preview-asset?path=${encodeURIComponent("assets/icons.svg")}&amp;v=${peopleAssetVersion}#social-${icon}`
+    : `assets/icons.svg?v=${peopleAssetVersion}#social-${icon}`;
   catalog.html(people.filter((person) => !person.retired).map((person) => {
     const age = person.ageVisible && Number.isInteger(person.age) ? `, ${person.age} ${person.age === 1 ? "anno" : "anni"}` : "";
     const links = person.socials.length ? `<ul class="profile-links">${person.socials.map((social) => {
@@ -217,9 +217,7 @@ function renderPeopleCatalog(template, people, { preview = false } = {}) {
       const label = String(social.label || "").trim();
       const sameAsService = label.toLocaleLowerCase("it-IT") === service.toLocaleLowerCase("it-IT");
       const accessible = label && !sameAsService ? `${service}: ${label}` : service;
-      const visible = socialVisibleNames.has(social.icon)
-        ? (label && !sameAsService ? `${service} · ${label}` : service)
-        : label;
+      const visible = label && !sameAsService ? label : "";
       const symbol = socialSymbols.has(social.icon)
         ? `<svg class="profile-social-icon${social.icon === "discord" ? " profile-social-icon--discord" : ""}${social.icon === "link" ? " profile-social-icon--link" : ""}" viewBox="${socialViewBoxes[social.icon]}" aria-hidden="true"><use href="${icons(social.icon)}"></use></svg>`
         : "";
@@ -236,7 +234,7 @@ function renderPeopleCatalog(template, people, { preview = false } = {}) {
     $(".site-header, .site-footer, .skip").remove();
     $("script").remove();
     $("link[rel='canonical'], meta[property^='og:']").remove();
-    $("link[rel='stylesheet']").attr("href", "/studio/css/site.css");
+    $("link[rel='stylesheet']").attr("href", `/studio/css/site.css?v=${peopleAssetVersion}`);
     $("[src^='assets/']").each((_, node) => {
       const element = $(node);
       element.attr("src", `/api/studio/people/preview-asset?path=${encodeURIComponent(element.attr("src"))}`);

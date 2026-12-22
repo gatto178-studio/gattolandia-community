@@ -426,10 +426,18 @@ test("Studio Persone è owner-only, pubblica con conferma e sopravvive ai rilasc
     assert.equal((await sharp(privateMedia.value).metadata()).format, "webp");
     assert.equal((await sharp(privateMedia.value).metadata()).exif, undefined);
 
-    const profile = { id: randomUUID(), name: "Persona di prova", image: { type: "media", id: uploaded.value.id, alt: "Ritratto di prova" },
+    const profile = { id: randomUUID(), name: "Persona di prova con un nominativo particolarmente lungo", image: { type: "media", id: uploaded.value.id, alt: "Ritratto di prova" },
       role: "Costruzione", description: "Profilo temporaneo usato esclusivamente nei test locali.", age: 17, ageVisible: false,
-      socials: [{ icon: "github", label: "", url: "https://github.com/example" },
-        { icon: "link", label: "Portfolio", url: "https://example.invalid/portfolio" }], retired: false };
+      socials: [
+        { icon: "discord", label: "", url: "https://discord.com/users/123456789012345678" },
+        { icon: "github", label: "", url: "https://github.com/example" },
+        { icon: "x", label: "", url: "https://x.com/example" },
+        { icon: "twitch", label: "Canale Twitch", url: "https://twitch.tv/example" },
+        { icon: "instagram", label: "", url: "https://instagram.com/example" },
+        { icon: "youtube", label: "Canale YouTube", url: "https://youtube.com/@example" },
+        { icon: "tiktok", label: "", url: "https://tiktok.com/@example" },
+        { icon: "link", label: "", url: "https://example.com" },
+      ], retired: false };
     for (const bad of [
       { ...profile, socials: [{ icon: "discord", label: "", url: "http://discord.com/example" }] },
       { ...profile, socials: [{ icon: "unknown", label: "", url: "https://example.test/" }] },
@@ -439,7 +447,7 @@ test("Studio Persone è owner-only, pubblica con conferma e sopravvive ai rilasc
     }
     const saved = await owner("/api/studio/people", { method: "PUT", data: { version: initial.value.version, items: [profile, founder] } });
     assert.equal(saved.status, 200);
-    assert.equal(saved.value.items[0].name, "Persona di prova", "il riordino conserva l’ordine scelto");
+    assert.equal(saved.value.items[0].name, profile.name, "il riordino conserva l’ordine scelto");
     assert.equal(saved.value.items[0].status, "Bozza");
     assert.equal((await owner("/api/studio/people", { method: "PUT", data: { version: initial.value.version, items: initial.value.items } })).status, 409,
       "una versione obsoleta non sovrascrive il catalogo");
@@ -449,10 +457,15 @@ test("Studio Persone è owner-only, pubblica con conferma e sopravvive ai rilasc
     const preview = await owner("/api/studio/people/prepare", { method: "POST" });
     assert.deepEqual(preview.value.errors, []);
     const previewHtml = await owner("/api/studio/people/preview", { method: "POST", data: { version: preview.value.version, token: preview.value.token } });
-    assert.match(previewHtml.value.html, /Persona di prova/);
-    assert.doesNotMatch(previewHtml.value.html, /Persona di prova, 17 anni/, "l’età non visibile non esce nemmeno nell’anteprima");
+    assert.match(previewHtml.value.html, new RegExp(profile.name));
+    assert.doesNotMatch(previewHtml.value.html, /Persona di prova con un nominativo particolarmente lungo, 17 anni/, "l’età non visibile non esce nemmeno nell’anteprima");
     assert.match(previewHtml.value.html, /aria-label="GitHub"/);
     assert.match(previewHtml.value.html, /target="_blank" rel="noopener noreferrer"/);
+    for (const id of ["discord", "github", "x", "twitch", "instagram", "youtube", "tiktok", "link"]) {
+      assert.match(previewHtml.value.html, new RegExp(`#social-${id}`), `l’anteprima include il simbolo ${id}`);
+    }
+    assert.doesNotMatch(previewHtml.value.html, /<span>(?:Discord|GitHub|X|Twitch|Instagram|YouTube|TikTok|Sito web)<\/span>/,
+      "il nome del servizio non diventa testo visibile se non è stato inserito dall’owner");
     assert.equal((await service.db.get("SELECT COUNT(*) AS n FROM releases")).n, releaseCount, "prepara e anteprima non accodano release");
     assert.equal((await owner("/api/studio/people/publish", { method: "POST", data: {
       confirm: false, version: preview.value.version, release: preview.value.release, token: preview.value.token,
@@ -467,10 +480,17 @@ test("Studio Persone è owner-only, pubblica con conferma e sopravvive ai rilasc
       { kind: "people", catalog: "[]", gallery: "[]" });
     const publicFiles = unzipSync((await api(service)("/local/export.zip")).value);
     const roster = Buffer.from(publicFiles["chi-siamo.html"]).toString("utf8");
-    assert.ok(roster.indexOf("Persona di prova") < roster.indexOf("Gatto_Gamer178"), "l’ordine dei profili è rispettato nel sito esportato");
-    assert.doesNotMatch(roster, /Persona di prova, 17 anni/);
+    assert.ok(roster.indexOf(profile.name) < roster.indexOf("Gatto_Gamer178"), "l’ordine dei profili è rispettato nel sito esportato");
+    assert.doesNotMatch(roster, /Persona di prova con un nominativo particolarmente lungo, 17 anni/);
     assert.match(roster, /https:\/\/github\.com\/example/);
     assert.match(roster, /<a href="https:\/\/github\.com\/example" target="_blank" rel="noopener noreferrer" aria-label="GitHub">/);
+    for (const id of ["discord", "github", "x", "twitch", "instagram", "youtube", "tiktok", "link"]) {
+      assert.match(roster, new RegExp(`assets/icons\\.svg\\?v=people-social-2#social-${id}`), `il rilascio dello Studio usa l’icona cache-versioned ${id}`);
+    }
+    assert.match(roster, /<span>Canale Twitch<\/span>/);
+    assert.match(roster, /<span>Canale YouTube<\/span>/);
+    assert.doesNotMatch(roster, /<span>(?:Discord|GitHub|X|Twitch|Instagram|YouTube|TikTok|Sito web)<\/span>/);
+    assert.match(roster, /assets\/css\/site\.css\?v=people-social-2/);
     assert.ok(publicFiles[`assets/persone/${uploaded.value.id}.webp`]);
     assert.equal(Object.keys(publicFiles).some((path) => path.endsWith(".original") || /community\.sqlite|config\.yml/.test(path)), false);
 
@@ -552,7 +572,9 @@ test("i link social di Persone usano marchi locali ammessi o il nome in chiaro",
   const founderFallback = source.templates.get("chi-siamo.html");
   assert.match(founderFallback, /data-profile-social="twitch"[^>]*target="_blank" rel="noopener noreferrer"/);
   assert.match(founderFallback, /data-profile-social="discord"[^>]*target="_blank" rel="noopener noreferrer"/);
+  assert.match(founderFallback, /aria-label="Twitch"><svg class="profile-social-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="assets\/icons\.svg\?v=people-social-2#social-twitch"><\/use><\/svg><\/a>/);
   assert.match(founderFallback, /class="profile-social-icon profile-social-icon--discord" viewBox="0 0 64 48"/);
+  assert.match(founderFallback, /href="assets\/css\/site\.css\?v=people-social-2"/);
   const person = {
     id: "profilo-social-di-prova", name: "Profilo di prova", role: "Collaboratore", description: "Fixture locale.",
     image: { type: "asset", src: "assets/gatto-personale.webp", alt: "Avatar di prova" },
@@ -570,26 +592,36 @@ test("i link social di Persone usano marchi locali ammessi o il nome in chiaro",
   };
   const preview = renderPeoplePreview(source.templates.get("chi-siamo.html"), [person]);
   for (const id of ["discord", "github", "x", "twitch", "instagram", "youtube", "tiktok"]) {
-    assert.match(preview, new RegExp(`/api/studio/people/preview-asset\\?path=assets%2Ficons\\.svg#social-${id}`), `l’anteprima Studio mostra ${id}`);
+    assert.match(preview, new RegExp(`/api/studio/people/preview-asset\\?path=assets%2Ficons\\.svg&amp;v=people-social-2#social-${id}`), `l’anteprima Studio mostra ${id}`);
   }
 
-  for (const name of ["Twitch", "YouTube", "Instagram", "TikTok"]) assert.match(preview, new RegExp(name));
+  for (const name of ["Canale test", "Canale"]) assert.match(preview, new RegExp(`<span>${name}<\\/span>`));
+  for (const name of ["Twitch · Canale test", "YouTube · Canale", "Instagram · Instagram", "TikTok · TikTok"]) assert.doesNotMatch(preview, new RegExp(name));
   assert.match(preview, /aria-label="GitHub"/);
   assert.match(preview, /aria-label="Discord"/);
+  assert.match(preview, /href="\/studio\/css\/site\.css\?v=people-social-2"/);
+  assert.match(preview, /aria-label="GitHub"><svg[^>]*><use href="\/api\/studio\/people\/preview-asset\?path=assets%2Ficons\.svg&amp;v=people-social-2#social-github"><\/use><\/svg><\/a>/);
   assert.match(preview, /target="_blank" rel="noopener noreferrer"/);
   assert.match(preview, /profile-social-icon--link/);
 
   const snapshot = await makeSnapshot({ source, catalog: [], people: [person], getMedia: async () => undefined, local: false });
   const about = Buffer.from(snapshot.members["chi-siamo.html"]).toString("utf8");
   const sprite = Buffer.from(snapshot.members["assets/icons.svg"]).toString("utf8");
+  const css = Buffer.from(snapshot.members["assets/css/site.css"]).toString("utf8");
   for (const id of ["discord", "github", "x", "twitch", "instagram", "youtube", "tiktok"]) {
-    assert.match(about, new RegExp(`assets/icons\\.svg#social-${id}`), `l’export usa il simbolo locale ${id}`);
+    assert.match(about, new RegExp(`assets/icons\\.svg\\?v=people-social-2#social-${id}`), `l’export usa il simbolo locale aggiornato ${id}`);
     assert.match(sprite, new RegExp(`id="social-${id}"`));
   }
-  assert.match(about, /Twitch/);
-  assert.match(about, /YouTube/);
-  assert.match(about, /Instagram/);
-  assert.match(about, /TikTok/);
+  assert.match(about, /href="assets\/css\/site\.css\?v=people-social-2"/);
+  assert.doesNotMatch(about, /Twitch ·|YouTube ·|Instagram ·|TikTok ·/);
+  assert.match(css, /\.person-card-image\s*\{[^}]*flex:\s*0 0 clamp\(4\.2rem,\s*12vw,\s*8rem\)/);
+  assert.match(css, /\.person-card-image \.studio-mark\s*\{[^}]*width:\s*100%;[^}]*height:\s*100%;[^}]*object-fit:\s*cover/);
+  assert.match(css, /\.profile-links a:hover\s*\{\s*color:\s*var\(--amber\)/);
+  assert.doesNotMatch(css, /\.profile-links a:hover\s*\{[^}]*box-shadow/);
+  for (const base of ["https://gattolandia.gattogamer178.it/", "https://gattolandia.gattogamer178.it/gattolandia-community/"]) {
+    assert.equal(new URL("assets/icons.svg?v=people-social-2#social-twitch", base).pathname,
+      new URL("assets/icons.svg", base).pathname, `lo sprite resta relativo anche sotto ${base}`);
+  }
   assert.doesNotMatch(sprite, /raw\.githubusercontent\.com|simpleicons\.org|brand\.twitch\.com/);
 });
 
