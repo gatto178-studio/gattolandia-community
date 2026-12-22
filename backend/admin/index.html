@@ -19,6 +19,7 @@
       <a href="#diario" data-studio-link="diario" aria-current="page">Diario</a>
       <a href="#galleria" data-studio-link="galleria">Galleria</a>
       <a href="#annunci" data-studio-link="annunci" id="announcements-open" hidden>Annunci</a>
+      <a href="#persone" data-studio-link="persone" id="people-open" hidden>Persone</a>
     </nav>
     <div class="studio-controls studio-account">
       <span id="identity"></span>
@@ -142,6 +143,24 @@
       <div id="gallery-preview"></div>
       <label><input id="gallery-approved" type="checkbox"> Confermo la pubblicazione delle immagini mostrate</label>
       <button class="button primary" id="gallery-publish" type="button" disabled>Pubblica Galleria</button>
+    </section>
+  </section>
+
+  <section class="studio-section" id="section-persone" data-studio-section="persone" aria-labelledby="people-title" hidden>
+    <div class="section-heading"><h1 id="people-title" tabindex="-1">Persone</h1><div class="section-actions">
+      <button class="studio-button" id="people-add" type="button">Aggiungi profilo</button>
+      <button class="button primary" id="people-save" type="button">Salva bozza</button>
+      <button class="studio-button" id="people-preview-open" type="button">Anteprima pubblicazione</button>
+    </div></div>
+    <p class="people-intro">Modifica le schede pubbliche di «Chi siamo». Salva e anteprima non pubblicano il sito.</p>
+    <p id="people-status" role="status" aria-live="polite"></p>
+    <ol id="people-list" class="people-list" aria-label="Profili in ordine di pubblicazione"></ol>
+    <section class="people-review" id="people-review" aria-labelledby="people-review-title" hidden>
+      <h2 id="people-review-title">Anteprima e conferma</h2>
+      <p id="people-errors" role="status"></p>
+      <iframe id="people-preview-frame" title="Anteprima della pagina Chi siamo" sandbox="allow-same-origin"></iframe>
+      <label class="studio-check"><input id="people-approved" type="checkbox"> Confermo la pubblicazione di questi profili</label>
+      <button class="button primary" id="people-publish" type="button" disabled>Pubblica Persone</button>
     </section>
   </section>
 

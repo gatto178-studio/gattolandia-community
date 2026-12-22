@@ -170,6 +170,90 @@ export function renderStory(doc, location, media) {
       : `<div class="story-block">${markdown.render(section.body)}</div>`).join("\n")}`;
 }
 
+const socialNames = Object.freeze({
+  discord: "Discord", twitch: "Twitch", github: "GitHub", youtube: "YouTube",
+  instagram: "Instagram", tiktok: "TikTok", x: "X", link: "Sito web",
+});
+const socialSymbols = new Set(["discord", "github", "x", "link", "twitch", "instagram", "youtube", "tiktok"]);
+const socialVisibleNames = new Set(["discord", "twitch", "instagram", "tiktok", "x", "youtube"]);
+const socialViewBoxes = Object.freeze({
+  discord: "0 0 64 48", github: "0 0 98 96", x: "0 0 24 24", link: "0 0 24 24", twitch: "0 0 24 24", instagram: "0 0 24 24", youtube: "0 0 24 24", tiktok: "0 0 24 24",
+});
+
+export function legacyPeopleFromTemplate(template) {
+  const $ = load(template);
+  return $("[data-people-catalog] [data-profile-id]").toArray().map((node) => {
+    const item = $(node);
+    const age = Number(item.attr("data-profile-age"));
+    return {
+      id: item.attr("data-profile-id"), name: item.attr("data-profile-name"),
+      role: item.attr("data-profile-role"),
+      description: item.children("div").first().children("p").first().text().trim(),
+      image: { type: "asset", src: item.attr("data-profile-image"), alt: item.attr("data-profile-image-alt") },
+      age: Number.isInteger(age) && age > 0 ? age : null,
+      ageVisible: item.attr("data-profile-age-visible") === "true",
+      socials: item.find("a[data-profile-social]").toArray().map((link) => ({
+        icon: $(link).attr("data-profile-social"), label: $(link).text().trim(), url: $(link).attr("href"),
+      })),
+      retired: false,
+    };
+  });
+}
+
+function renderPeopleCatalog(template, people, { preview = false } = {}) {
+  const $ = load(template);
+  const catalog = $("[data-people-catalog]").first();
+  if (!catalog.length) throw new Error("Il modello Chi siamo non contiene il catalogo Persone.");
+  const photo = (image) => image.type === "media"
+    ? (preview ? `/api/studio/people/media/${image.id}` : `assets/persone/${image.id}.webp`)
+    : (preview ? `/api/studio/people/preview-asset?path=${encodeURIComponent(image.src)}` : image.src);
+  const icons = (icon) => preview
+    ? `/api/studio/people/preview-asset?path=${encodeURIComponent("assets/icons.svg")}#social-${icon}`
+    : `assets/icons.svg#social-${icon}`;
+  catalog.html(people.filter((person) => !person.retired).map((person) => {
+    const age = person.ageVisible && Number.isInteger(person.age) ? `, ${person.age} ${person.age === 1 ? "anno" : "anni"}` : "";
+    const links = person.socials.length ? `<ul class="profile-links">${person.socials.map((social) => {
+      const service = socialNames[social.icon];
+      const label = String(social.label || "").trim();
+      const sameAsService = label.toLocaleLowerCase("it-IT") === service.toLocaleLowerCase("it-IT");
+      const accessible = label && !sameAsService ? `${service}: ${label}` : service;
+      const visible = socialVisibleNames.has(social.icon)
+        ? (label && !sameAsService ? `${service} · ${label}` : service)
+        : label;
+      const symbol = socialSymbols.has(social.icon)
+        ? `<svg class="profile-social-icon${social.icon === "discord" ? " profile-social-icon--discord" : ""}${social.icon === "link" ? " profile-social-icon--link" : ""}" viewBox="${socialViewBoxes[social.icon]}" aria-hidden="true"><use href="${icons(social.icon)}"></use></svg>`
+        : "";
+      return `<li><a href="${escape(social.url)}" target="_blank" rel="noopener noreferrer" aria-label="${escape(accessible)}">${symbol}${visible ? `<span>${escape(visible)}</span>` : ""}</a></li>`;
+    }).join("")}</ul>` : "";
+    const description = escape(person.description).replace(/\r?\n/g, "<br>");
+    const image = person.image
+      ? `<img class="studio-mark" src="${photo(person.image)}" alt="${escape(person.image.alt)}" width="144" height="144">`
+      : preview ? '<p class="person-image-pending">Immagine profilo da aggiungere</p>' : (() => { throw new Error("Un profilo pubblicato deve avere un’immagine."); })();
+    return `<article class="founder prose person-card"><div class="person-card-image">${image}</div><div>
+      <h3>${escape(person.name)}${age} · ${escape(person.role)}</h3><p>${description}</p>${links}</div></article>`;
+  }).join(""));
+  if (preview) {
+    $(".site-header, .site-footer, .skip").remove();
+    $("script").remove();
+    $("link[rel='canonical'], meta[property^='og:']").remove();
+    $("link[rel='stylesheet']").attr("href", "/studio/css/site.css");
+    $("[src^='assets/']").each((_, node) => {
+      const element = $(node);
+      element.attr("src", `/api/studio/people/preview-asset?path=${encodeURIComponent(element.attr("src"))}`);
+    });
+    $("a[href]").each((_, node) => {
+      const element = $(node);
+      const href = element.attr("href");
+      if (/^[a-z-]+\.html(?:$|#)/.test(href)) element.attr("href", `${publicOrigin}/${href}`);
+    });
+  }
+  return $.html();
+}
+
+export function renderPeoplePreview(template, people) {
+  return renderPeopleCatalog(template, people, { preview: true });
+}
+
 function articlePage(template, article, media) {
   const doc = article.doc;
   const $ = load(template);
@@ -203,7 +287,7 @@ function articlePage(template, article, media) {
   return $.html();
 }
 
-export async function makeSnapshot({ source, catalog, gallery = [], categories = [], getMedia, privacy, local = false }) {
+export async function makeSnapshot({ source, catalog, gallery = [], categories = [], people, getMedia, privacy, local = false }) {
   const files = Object.fromEntries(await Promise.all(publicFiles.map(async (path) =>
     [path, new Uint8Array(await readFile(new URL(path, siteRoot)))])));
   const articlePaths = [];
@@ -246,6 +330,16 @@ export async function makeSnapshot({ source, catalog, gallery = [], categories =
   const manualIds = new Set(gallery.map((item) => item.id));
 
   if (measures.size) files["assets/diario/misure.css"] = storySizeCss([...measures].sort());
+
+  if (Array.isArray(people)) {
+    for (const person of people.filter((item) => !item.retired)) {
+      if (!person.image) throw new Error("Un profilo pubblicato deve avere un’immagine.");
+      if (person.image.type !== "media") continue;
+      const { record, bytes } = await getMedia(person.image.id);
+      if (!record || !bytes?.length) throw new Error("Immagine profilo non disponibile.");
+      files[`assets/persone/${person.image.id}.webp`] = new Uint8Array(bytes);
+    }
+  }
 
   const album = [];
   for (const item of gallery) {
@@ -385,6 +479,10 @@ export async function makeSnapshot({ source, catalog, gallery = [], categories =
       } else {
         $(".estuary-comparison").addClass("estuary-comparison-concept-only");
       }
+    }
+    if (path === "chi-siamo.html" && Array.isArray(people)) {
+      files[path] = renderPeopleCatalog($.html(), people.filter((person) => !person.retired));
+      continue;
     }
     files[path] = $.html();
   }

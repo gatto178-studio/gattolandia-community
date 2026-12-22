@@ -213,6 +213,39 @@
 #announcement-empty { color: var(--muted); }
 #action-confirm { max-width: 34rem; }
 #action-confirm-message { overflow-wrap: anywhere; }
+#section-persone .people-intro { max-width: 70ch; color: var(--muted); }
+#people-status { min-height: 1.5rem; color: var(--muted); }
+#people-status[data-error], #people-errors[data-error] { color: var(--amber); }
+.people-list { list-style: none; margin: .75rem 0 1.2rem; padding: 0; display: grid; gap: .85rem; }
+.people-card { min-width: 0; padding: clamp(.85rem, 1.5vw, 1.3rem); border: 1px solid var(--line); background: var(--surface); }
+.people-card-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: .7rem; margin-block-end: .8rem; }
+.people-card-heading h2 { min-width: 0; margin: 0; font-size: 1.25rem; overflow-wrap: anywhere; }
+.people-state { color: var(--muted); font-size: .9rem; }
+.people-order { justify-content: flex-end; }
+.people-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: .7rem; }
+.people-fields .people-description { grid-column: 1 / -1; }
+.people-fields .people-age-toggle { display: flex; flex-direction: row; align-items: center; min-height: 2.7rem; gap: .55rem; }
+.people-fields .people-age-toggle input { flex: 0 0 auto; width: 1rem; height: 1rem; accent-color: var(--leaf); }
+.people-photo { display: flex; align-items: center; gap: .8rem; min-height: 4.5rem; }
+.people-photo img { width: 4.5rem; height: 4.5rem; border: 1px solid var(--line); border-radius: 50%; object-fit: cover; background: var(--deep); }
+.people-photo-empty { margin: 0; color: var(--muted); }
+.people-socials { margin-block-start: 1rem; padding-block-start: .7rem; border-block-start: 1px solid var(--line); }
+.people-socials h3 { margin-block: 0 .45rem; }
+.people-social-row { min-width: 0; margin: .55rem 0; padding: .65rem; border: 1px solid var(--line); display: grid; grid-template-columns: minmax(8rem, .75fr) minmax(10rem, 1fr) minmax(15rem, 1.5fr) auto; align-items: end; gap: .55rem; }
+.people-social-row legend { padding-inline: .35rem; color: var(--muted); font-size: .85rem; }
+.people-social-icon-choice { display: flex; flex-direction: column; gap: .3rem; }
+.people-social-select { display: flex; min-width: 0; align-items: center; gap: .5rem; }
+.people-social-select select { min-width: 0; flex: 1 1 auto; }
+.people-social-mark { width: 1.7rem; height: 1.7rem; flex: 0 0 1.7rem; display: grid; place-items: center; overflow: hidden; color: var(--ivory); font-size: .75rem; font-weight: 700; }
+.people-social-mark .profile-social-icon { width: 1.35rem; height: 1.35rem; }
+.people-social-mark .profile-social-icon--discord { width: 1.8rem; }
+.people-social-row > button { white-space: nowrap; }
+.people-card-actions { justify-content: flex-end; margin-block-start: .8rem; }
+.people-review { margin-block: 1.2rem; padding: clamp(.85rem, 1.5vw, 1.3rem); border: 1px solid var(--gold-line); background: var(--surface); }
+.people-review h2 { margin-block: 0 .55rem; font-size: 1.35rem; }
+#people-preview-frame { display: block; width: 100%; height: min(72svh, 52rem); min-height: 28rem; margin-block: .8rem; border: 1px solid var(--line); background: var(--deep); }
+.person-card-image { flex: none; }
+.person-image-pending { width: clamp(4.2rem, 12vw, 8rem); height: clamp(4.2rem, 12vw, 8rem); display: grid; place-items: center; margin: 0; padding: .3rem; border: 1px dashed var(--line); color: var(--muted); text-align: center; font-size: .75rem; }
 @media (max-width: 52rem) {
   .studio-workspace { padding: .75rem; }
   .studio-header { align-items: flex-start; }
@@ -235,6 +268,14 @@
   .gallery-filters .filter-count { width: auto; margin-inline-start: 0; }
   .announcement-workspace { grid-template-columns: minmax(0, 1fr); }
   .announcement-detail { border-top: 1px solid var(--line); padding-top: 1rem; }
+  .people-card-heading { grid-template-columns: minmax(0, 1fr) auto; }
+  .people-state { grid-column: 1; grid-row: 2; }
+  .people-order { grid-column: 2; grid-row: 1 / span 2; }
+  .people-fields { grid-template-columns: minmax(0, 1fr); }
+  .people-fields .people-description { grid-column: auto; }
+  .people-social-row { grid-template-columns: minmax(0, 1fr); align-items: stretch; }
+  .people-social-row > button { justify-self: start; }
+  #people-preview-frame { min-height: 24rem; height: 65svh; }
 }
 
 @media (min-width: 52.01rem) {

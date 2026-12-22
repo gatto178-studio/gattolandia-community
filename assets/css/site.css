@@ -361,6 +361,12 @@ figcaption { color: var(--muted); font-size: .79rem; }
 .founder { display: flex; align-items: center; gap: clamp(.95rem, 3vw, 2rem); background: var(--surface); border: 1px solid var(--line); padding: clamp(1rem, 2.5vw, 2rem); }
 .founder .studio-mark { margin: 0; flex: none; width: clamp(4.2rem, 12vw, 8rem); height: auto; }
 .founder p { margin-top: .55rem; }
+.person-card + .person-card { margin-block-start: 1rem; }
+.person-card > div { min-width: 0; }
+.profile-links a { display: inline-flex; align-items: center; gap: .38rem; }
+.profile-social-icon { width: 1.05rem; height: 1.05rem; flex: none; fill: currentColor; stroke: none; }
+.profile-social-icon--discord { width: 1.4rem; }
+.profile-social-icon--link { fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
 .checklist { padding-inline-start: 1.25rem; }
 .checklist li { padding-inline-start: .28rem; margin-block: .55rem; }
 .checklist li::marker { color: var(--amber); }

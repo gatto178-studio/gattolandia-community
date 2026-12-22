@@ -11,7 +11,7 @@ import { unzipSync, zipSync } from "fflate";
 import sharp from "sharp";
 import { configuration, localConfig, localActors, publicOrigin } from "../src/config.mjs";
 import { createService } from "../src/server.mjs";
-import { makeSnapshot, publicFiles, readTemplates } from "../src/content.mjs";
+import { makeSnapshot, publicFiles, readTemplates, renderPeoplePreview } from "../src/content.mjs";
 import { RemoteError, issueFor, messageFor, networkAdapter, publicBugIssue } from "../src/integrations.mjs";
 import { contentFor } from "../src/newsletter.mjs";
 import { responseData } from "../admin/response.mjs";
@@ -312,7 +312,7 @@ test("migrazione v3 mantiene rilasci e riferimenti", async () => {
   legacy.close();
   const db = await openDatabase(file, true);
   try {
-    assert.equal((await db.get("PRAGMA user_version")).user_version, 5);
+    assert.equal((await db.get("PRAGMA user_version")).user_version, 6);
     assert.deepEqual(await db.get("SELECT article,kind,version,gallery,workflow_run_id FROM releases WHERE id='existing'"),
       { article: "article", kind: "article", version: 7, gallery: "[]", workflow_run_id: 123 });
     assert.deepEqual(await db.all("PRAGMA foreign_key_check"), []);
@@ -333,7 +333,7 @@ test("migrazione v4 aggiunge categorie senza alterare bozze, revisioni o release
   legacy.close();
   const db = await openDatabase(file, true);
   try {
-    assert.equal((await db.get("PRAGMA user_version")).user_version, 5);
+    assert.equal((await db.get("PRAGMA user_version")).user_version, 6);
     assert.deepEqual(await db.get("SELECT version,doc,updated FROM drafts WHERE id='kept'"),
       { version: 3, doc: '{"title":"Bozza conservata"}', updated: 123 });
     assert.equal((await db.all("SELECT version FROM versions WHERE id='kept'")).length, 1);
@@ -346,6 +346,251 @@ test("migrazione v4 aggiunge categorie senza alterare bozze, revisioni o release
     ]);
     assert.deepEqual(await db.all("PRAGMA foreign_key_check"), []);
   } finally { await db.close(); }
+});
+
+test("migrazione schema 5 conserva release e inizializza il fondatore nello Studio Persone", async () => {
+  const data = await mkdtemp(join(work, "people-v5-"));
+  const file = join(data, "community.sqlite");
+  const legacy = new DatabaseSync(file);
+  for (const migration of ["001-initial", "002-community", "003-pages-storage", "004-gallery", "005-diario-categories"]) {
+    legacy.exec(await readFile(new URL(`../src/${migration}.sql`, import.meta.url), "utf8"));
+  }
+  legacy.exec(`INSERT INTO drafts VALUES('kept',2,'{"title":"Articolo conservato"}',10);
+    INSERT INTO versions VALUES('kept',2,'{"title":"Articolo conservato"}','editor-fixture',10);
+    INSERT INTO releases(id,article,version,status,phase,catalog,digest,created,updated,next,kind,gallery)
+      VALUES('legacy-online','kept',2,'online','done','[]','legacy-digest',1,2,2,'article','[]');`);
+  legacy.close();
+  const service = await start(localConfig({ data, tick: 10000 }));
+  try {
+    assert.equal((await service.db.get("PRAGMA user_version")).user_version, 6);
+    assert.deepEqual(await service.db.get("SELECT article,kind,version,gallery,people FROM releases WHERE id='legacy-online'"),
+      { article: "kept", kind: "article", version: 2, gallery: "[]", people: null });
+    assert.equal((await service.db.get("SELECT COUNT(*) AS n FROM versions WHERE id='kept'")).n, 1);
+    const owner = api(service, await login(service, "owner"));
+    const editor = api(service, await login(service, "editor"));
+    const people = await owner("/api/studio/people");
+    assert.equal(people.status, 200);
+    assert.equal(people.value.items[0].id, "fondatore-gatto");
+    assert.equal(people.value.items[0].name, "Gatto_Gamer178");
+    assert.equal(people.value.items[0].age, 21);
+    assert.equal(people.value.items[0].ageVisible, true);
+    assert.deepEqual(people.value.items[0].socials.map(({ icon, url }) => ({ icon, url })), [
+      { icon: "twitch", url: "https://www.twitch.tv/gatto_gamer178" },
+      { icon: "discord", url: "https://discord.com/users/855094337985314817" },
+    ]);
+    assert.equal(people.value.items[0].status, "Online", "il profilo statico legacy non scompare prima del primo rilascio Persone");
+  } finally { await service.stop(); }
+});
+
+test("Studio Persone è owner-only, pubblica con conferma e sopravvive ai rilasci successivi", async () => {
+  let failNextPeople = false;
+  const data = await mkdtemp(join(work, "people-studio-"));
+  const service = await start(localConfig({ data, tick: 35 }), {
+    release(release) {
+      // The queue adapter receives the release id/digest but not its kind.
+      // This flag is set immediately before the single People release below.
+      if (failNextPeople) {
+        failNextPeople = false;
+        return { status: "error", diagnostics: [{ stage: "deploy", phase: "pages", http: 500 }],
+          runUrl: "https://github.com/gatto178-studio/gattolandia-community/actions/runs/188" };
+      }
+      return "online";
+    },
+  });
+  try {
+    const ownerSession = await login(service, "owner");
+    const owner = api(service, ownerSession);
+    const editor = api(service, await login(service, "editor"));
+    assert.equal((await editor("/api/studio/people")).status, 403, "anche la lettura del catalogo richiede owner");
+    assert.equal((await editor("/api/studio/people/preview-asset?path=assets/studio.webp")).status, 403);
+    assert.equal((await editor("/studio/people.js")).status, 403);
+    assert.equal((await editor("/api/studio/people/prepare", { method: "POST" })).status, 403);
+    assert.equal((await editor("/api/studio/people/preview", { method: "POST", data: {} })).status, 403);
+    assert.equal((await editor("/api/studio/people/publish", { method: "POST", data: { confirm: true } })).status, 403);
+    const deniedUpload = await editor("/api/studio/people/media", { method: "POST", body: Buffer.from("private"),
+      headers: { "Content-Type": "application/octet-stream" } });
+    assert.equal(deniedUpload.status, 403);
+    assert.equal((await api(service)("/api/studio/people/media/not-a-media-id")).status, 401);
+    const initial = await owner("/api/studio/people");
+    const founder = initial.value.items[0];
+    assert.equal(founder.id, "fondatore-gatto");
+    assert.equal((await owner("/api/studio/people", { method: "PUT", data: { version: initial.value.version, items: initial.value.items },
+      headers: { "X-CSRF-Token": "token-fixture-non-valido" } })).status, 403, "CSRF rifiutato sulla mutazione");
+
+    const png = await sharp({ create: { width: 96, height: 96, channels: 3, background: "#314d48" } }).png()
+      .withMetadata({ exif: { IFD0: { Artist: "FIXTURE LOCALE" } } }).toBuffer();
+    const uploaded = await owner("/api/studio/people/media", { method: "POST", body: png,
+      headers: { "Content-Type": "application/octet-stream" } });
+    assert.equal(uploaded.status, 201);
+    const privateMedia = await owner(`/api/studio/people/media/${uploaded.value.id}`);
+    assert.equal((await sharp(privateMedia.value).metadata()).format, "webp");
+    assert.equal((await sharp(privateMedia.value).metadata()).exif, undefined);
+
+    const profile = { id: randomUUID(), name: "Persona di prova", image: { type: "media", id: uploaded.value.id, alt: "Ritratto di prova" },
+      role: "Costruzione", description: "Profilo temporaneo usato esclusivamente nei test locali.", age: 17, ageVisible: false,
+      socials: [{ icon: "github", label: "", url: "https://github.com/example" },
+        { icon: "link", label: "Portfolio", url: "https://example.invalid/portfolio" }], retired: false };
+    for (const bad of [
+      { ...profile, socials: [{ icon: "discord", label: "", url: "http://discord.com/example" }] },
+      { ...profile, socials: [{ icon: "unknown", label: "", url: "https://example.test/" }] },
+      { ...profile, name: "<script>test</script>" },
+    ]) {
+      assert.equal((await owner("/api/studio/people", { method: "PUT", data: { version: initial.value.version, items: [founder, bad] } })).status, 400);
+    }
+    const saved = await owner("/api/studio/people", { method: "PUT", data: { version: initial.value.version, items: [profile, founder] } });
+    assert.equal(saved.status, 200);
+    assert.equal(saved.value.items[0].name, "Persona di prova", "il riordino conserva l’ordine scelto");
+    assert.equal(saved.value.items[0].status, "Bozza");
+    assert.equal((await owner("/api/studio/people", { method: "PUT", data: { version: initial.value.version, items: initial.value.items } })).status, 409,
+      "una versione obsoleta non sovrascrive il catalogo");
+    assert.equal((await owner("/api/studio/people", { method: "PUT", data: { version: initial.value.version, items: [founder] } })).status, 409,
+      "un profilo non si elimina dalla bozza rimuovendolo dall’array");
+    const releaseCount = (await service.db.get("SELECT COUNT(*) AS n FROM releases")).n;
+    const preview = await owner("/api/studio/people/prepare", { method: "POST" });
+    assert.deepEqual(preview.value.errors, []);
+    const previewHtml = await owner("/api/studio/people/preview", { method: "POST", data: { version: preview.value.version, token: preview.value.token } });
+    assert.match(previewHtml.value.html, /Persona di prova/);
+    assert.doesNotMatch(previewHtml.value.html, /Persona di prova, 17 anni/, "l’età non visibile non esce nemmeno nell’anteprima");
+    assert.match(previewHtml.value.html, /aria-label="GitHub"/);
+    assert.match(previewHtml.value.html, /target="_blank" rel="noopener noreferrer"/);
+    assert.equal((await service.db.get("SELECT COUNT(*) AS n FROM releases")).n, releaseCount, "prepara e anteprima non accodano release");
+    assert.equal((await owner("/api/studio/people/publish", { method: "POST", data: {
+      confirm: false, version: preview.value.version, release: preview.value.release, token: preview.value.token,
+    } })).status, 400);
+    const published = await owner("/api/studio/people/publish", { method: "POST", data: {
+      confirm: true, version: preview.value.version, release: preview.value.release, token: preview.value.token,
+    } });
+    assert.equal(published.status, 202);
+    await eventually(async () => (await service.db.get("SELECT status FROM releases WHERE id=?", published.value.id))?.status === "online", "pubblicazione Persone");
+    const peopleRelease = await service.db.get("SELECT catalog,gallery,people,kind FROM releases WHERE id=?", published.value.id);
+    assert.deepEqual({ kind: peopleRelease.kind, catalog: peopleRelease.catalog, gallery: peopleRelease.gallery },
+      { kind: "people", catalog: "[]", gallery: "[]" });
+    const publicFiles = unzipSync((await api(service)("/local/export.zip")).value);
+    const roster = Buffer.from(publicFiles["chi-siamo.html"]).toString("utf8");
+    assert.ok(roster.indexOf("Persona di prova") < roster.indexOf("Gatto_Gamer178"), "l’ordine dei profili è rispettato nel sito esportato");
+    assert.doesNotMatch(roster, /Persona di prova, 17 anni/);
+    assert.match(roster, /https:\/\/github\.com\/example/);
+    assert.match(roster, /<a href="https:\/\/github\.com\/example" target="_blank" rel="noopener noreferrer" aria-label="GitHub">/);
+    assert.ok(publicFiles[`assets/persone/${uploaded.value.id}.webp`]);
+    assert.equal(Object.keys(publicFiles).some((path) => path.endsWith(".original") || /community\.sqlite|config\.yml/.test(path)), false);
+
+    const exactPeople = peopleRelease.people;
+    let gallery = (await owner("/api/studio/gallery")).value;
+    let galleryPreview = (await owner("/api/studio/gallery/prepare", { method: "POST" })).value;
+    let galleryPublished = await owner("/api/studio/gallery/publish", { method: "POST", data: { ...galleryPreview, confirm: true } });
+    await eventually(async () => (await service.db.get("SELECT status FROM releases WHERE id=?", galleryPublished.value.id))?.status === "online", "rilascio Galleria conserva Persone");
+    assert.equal((await service.db.get("SELECT people FROM releases WHERE id=?", galleryPublished.value.id)).people, exactPeople);
+    assert.ok(gallery.version);
+
+    const created = await owner("/api/studio/drafts", { method: "POST" });
+    const article = created.value;
+    const articleDoc = { ...article.doc, title: "Articolo di prova locale", slug: "articolo-persone-fixture", summary: "Solo fixture locale.",
+      categoryId: null, cover: { id: uploaded.value.id, alt: "Copertina temporanea locale", caption: "", width: "full", align: "center", inGallery: false },
+      slots: [], sections: [{ type: "markdown", body: "Contenuto temporaneo locale." }] };
+    const articleSaved = await owner(`/api/studio/drafts/${article.id}`, { method: "PUT", data: { version: article.version, doc: articleDoc } });
+    const articlePreparation = await owner(`/api/studio/drafts/${article.id}/prepare`, { method: "POST" });
+    assert.deepEqual(articlePreparation.value.errors, []);
+    const articlePublished = await owner(`/api/studio/drafts/${article.id}/publish`, { method: "POST", data: {
+      version: articlePreparation.value.version, token: articlePreparation.value.token, confirm: true,
+    } });
+    assert.equal(articlePublished.status, 202);
+    await eventually(async () => (await service.db.get("SELECT status FROM releases WHERE id=?", articlePublished.value.id))?.status === "online", "rilascio Diario conserva Persone");
+    assert.equal((await service.db.get("SELECT people FROM releases WHERE id=?", articlePublished.value.id)).people, exactPeople);
+    assert.equal(articleSaved.status, 200);
+
+    const beforeRetire = await owner("/api/studio/people");
+    const retiredItems = beforeRetire.value.items.map((person) => ({ ...person, retired: person.id === "fondatore-gatto" }));
+    const retiredSave = await owner("/api/studio/people", { method: "PUT", data: { version: beforeRetire.value.version, items: retiredItems } });
+    const retirement = await owner("/api/studio/people/prepare", { method: "POST" });
+    const retiredRelease = await owner("/api/studio/people/publish", { method: "POST", data: {
+      confirm: true, version: retirement.value.version, release: retirement.value.release, token: retirement.value.token,
+    } });
+    assert.equal(retiredRelease.status, 202);
+    await eventually(async () => (await service.db.get("SELECT status FROM releases WHERE id=?", retiredRelease.value.id))?.status === "online", "ritiro Persone");
+    const retiredState = await owner("/api/studio/people");
+    assert.equal(retiredState.value.items.find((person) => person.id === "fondatore-gatto").status, "Ritirato");
+    assert.ok(JSON.parse((await service.db.get("SELECT doc FROM people_draft WHERE id=1")).doc).some((person) => person.id === "fondatore-gatto" && person.retired),
+      "il ritiro conserva la scheda nella bozza");
+    const noFounder = Buffer.from(unzipSync((await api(service)("/local/export.zip")).value)["chi-siamo.html"]).toString("utf8");
+    const currentRoster = /<div data-people-catalog>([\s\S]*?)<\/div>/.exec(noFounder)?.[1] || "";
+    assert.doesNotMatch(currentRoster, /Gatto_Gamer178/);
+
+    gallery = (await owner("/api/studio/gallery")).value;
+    galleryPreview = (await owner("/api/studio/gallery/prepare", { method: "POST" })).value;
+    galleryPublished = await owner("/api/studio/gallery/publish", { method: "POST", data: { ...galleryPreview, confirm: true } });
+    await eventually(async () => (await service.db.get("SELECT status FROM releases WHERE id=?", galleryPublished.value.id))?.status === "online", "Galleria non ripubblica profilo ritirato");
+    assert.equal((await service.db.get("SELECT people FROM releases WHERE id=?", galleryPublished.value.id)).people,
+      (await service.db.get("SELECT people FROM releases WHERE id=?", retiredRelease.value.id)).people);
+    const afterGallery = Buffer.from(unzipSync((await api(service)("/local/export.zip")).value)["chi-siamo.html"]).toString("utf8");
+    assert.doesNotMatch(/<div data-people-catalog>([\s\S]*?)<\/div>/.exec(afterGallery)?.[1] || "", /Gatto_Gamer178/,
+      "il fallback legacy non fa ricomparire una scheda dopo il ritiro esplicito");
+
+    const previousOnline = await service.db.get("SELECT id FROM releases WHERE status='online' ORDER BY created DESC,updated DESC,id DESC LIMIT 1");
+    const previousArchive = (await api(service)("/local/export.zip")).value;
+    const retryState = await owner("/api/studio/people");
+    const retryItems = retryState.value.items.map((person) => person.id === profile.id ? { ...person, description: "Modifica locale non pubblicata." } : person);
+    const retrySaved = await owner("/api/studio/people", { method: "PUT", data: { version: retryState.value.version, items: retryItems } });
+    const retryPreview = await owner("/api/studio/people/prepare", { method: "POST" });
+    failNextPeople = true;
+    const failed = await owner("/api/studio/people/publish", { method: "POST", data: {
+      confirm: true, version: retryPreview.value.version, release: retryPreview.value.release, token: retryPreview.value.token,
+    } });
+    assert.equal(failed.status, 202);
+    await eventually(async () => (await service.db.get("SELECT status FROM releases WHERE id=?", failed.value.id))?.status === "error", "fallimento deploy Persone");
+    assert.equal((await service.db.get("SELECT id FROM releases WHERE status='online' ORDER BY created DESC,updated DESC,id DESC LIMIT 1")).id, previousOnline.id);
+    assert.deepEqual((await api(service)("/local/export.zip")).value, previousArchive, "il deploy Pages fallito conserva lo snapshot online precedente byte per byte");
+    assert.equal(retrySaved.status, 200);
+  } finally { await service.stop(); }
+});
+
+test("i link social di Persone usano marchi locali ammessi o il nome in chiaro", async () => {
+  const source = await readTemplates();
+  const peopleEditor = await readFile(new URL("../admin/people.js", import.meta.url), "utf8");
+  for (const id of ["discord", "github", "x", "link", "twitch", "instagram", "youtube", "tiktok"]) assert.match(peopleEditor, new RegExp(`social-${id}`));
+
+  assert.match(peopleEditor, /people-social-mark/);
+  const founderFallback = source.templates.get("chi-siamo.html");
+  assert.match(founderFallback, /data-profile-social="twitch"[^>]*target="_blank" rel="noopener noreferrer"/);
+  assert.match(founderFallback, /data-profile-social="discord"[^>]*target="_blank" rel="noopener noreferrer"/);
+  assert.match(founderFallback, /class="profile-social-icon profile-social-icon--discord" viewBox="0 0 64 48"/);
+  const person = {
+    id: "profilo-social-di-prova", name: "Profilo di prova", role: "Collaboratore", description: "Fixture locale.",
+    image: { type: "asset", src: "assets/gatto-personale.webp", alt: "Avatar di prova" },
+    age: null, ageVisible: false, retired: false,
+    socials: [
+      { icon: "twitch", label: "Canale test", url: "https://www.twitch.tv/test" },
+      { icon: "discord", label: "Discord", url: "https://discord.com/users/123456789012345678" },
+      { icon: "github", label: "", url: "https://github.com/profilo" },
+      { icon: "youtube", label: "Canale", url: "https://youtube.com/@profilo" },
+      { icon: "instagram", label: "", url: "https://instagram.com/profilo" },
+      { icon: "tiktok", label: "", url: "https://www.tiktok.com/@profilo" },
+      { icon: "x", label: "", url: "https://x.com/profilo" },
+      { icon: "link", label: "Sito personale", url: "https://example.com" },
+    ],
+  };
+  const preview = renderPeoplePreview(source.templates.get("chi-siamo.html"), [person]);
+  for (const id of ["discord", "github", "x", "twitch", "instagram", "youtube", "tiktok"]) {
+    assert.match(preview, new RegExp(`/api/studio/people/preview-asset\\?path=assets%2Ficons\\.svg#social-${id}`), `l’anteprima Studio mostra ${id}`);
+  }
+
+  for (const name of ["Twitch", "YouTube", "Instagram", "TikTok"]) assert.match(preview, new RegExp(name));
+  assert.match(preview, /aria-label="GitHub"/);
+  assert.match(preview, /aria-label="Discord"/);
+  assert.match(preview, /target="_blank" rel="noopener noreferrer"/);
+  assert.match(preview, /profile-social-icon--link/);
+
+  const snapshot = await makeSnapshot({ source, catalog: [], people: [person], getMedia: async () => undefined, local: false });
+  const about = Buffer.from(snapshot.members["chi-siamo.html"]).toString("utf8");
+  const sprite = Buffer.from(snapshot.members["assets/icons.svg"]).toString("utf8");
+  for (const id of ["discord", "github", "x", "twitch", "instagram", "youtube", "tiktok"]) {
+    assert.match(about, new RegExp(`assets/icons\\.svg#social-${id}`), `l’export usa il simbolo locale ${id}`);
+    assert.match(sprite, new RegExp(`id="social-${id}"`));
+  }
+  assert.match(about, /Twitch/);
+  assert.match(about, /YouTube/);
+  assert.match(about, /Instagram/);
+  assert.match(about, /TikTok/);
+  assert.doesNotMatch(sprite, /raw\.githubusercontent\.com|simpleicons\.org|brand\.twitch\.com/);
 });
 
 test("Categorie Diario: owner/editor, CSRF, versioni, archiviazione e anteprima senza release", async () => {
@@ -596,7 +841,7 @@ test("cestini Studio e archivio owner usano stato/versione correnti senza invii"
     assert.equal((await owner("/api/studio/announcements/" + sentId + "/archive", {
       method: "POST", data: { version: 202, confirm: true },
     })).status, 409, "la seconda conferma non modifica un annuncio già archiviato");
-    assert.equal((await service.db.get("PRAGMA user_version")).user_version, 5);
+    assert.equal((await service.db.get("PRAGMA user_version")).user_version, 6);
     assert.equal((await service.db.get("SELECT COUNT(*) AS n FROM releases")).n, releasesBefore.n);
   } finally { await service.stop(); }
 });
