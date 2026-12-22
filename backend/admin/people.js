@@ -2,11 +2,11 @@ import { responseData } from "/studio/response.mjs";
 
 const icons = Object.freeze({
   discord: { label: "Discord", symbol: "social-discord", viewBox: "0 0 64 48" },
-  twitch: { label: "Twitch · solo nome" },
+  twitch: { label: "Twitch", symbol: "social-twitch", viewBox: "0 0 24 24" },
   github: { label: "GitHub", symbol: "social-github", viewBox: "0 0 98 96" },
-  youtube: { label: "YouTube · solo nome" },
-  instagram: { label: "Instagram · solo nome" },
-  tiktok: { label: "TikTok · solo nome" },
+  youtube: { label: "YouTube", symbol: "social-youtube", viewBox: "0 0 24 24" },
+  instagram: { label: "Instagram", symbol: "social-instagram", viewBox: "0 0 24 24" },
+  tiktok: { label: "TikTok", symbol: "social-tiktok", viewBox: "0 0 24 24" },
   x: { label: "X", symbol: "social-x", viewBox: "0 0 24 24" },
   link: { label: "Sito web", symbol: "social-link", viewBox: "0 0 24 24", outline: true },
 });
@@ -112,7 +112,7 @@ export function mountPeople({ studio, identity, safe, confirmAction }) {
       const spec = icons[icon.value];
       iconPreview.replaceChildren();
       if (!spec.symbol) {
-        iconPreview.textContent = spec.label.replace(" · solo nome", "");
+        iconPreview.textContent = spec.label;
         return;
       }
       const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");

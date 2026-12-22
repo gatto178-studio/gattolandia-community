@@ -19,3 +19,5 @@ Aggiornato il 21 dicembre 2026. Non sono previste richieste remote: gli unici si
 
 
 `social-link` resta l’icona generica del sito web già raccolta nello sprite Lucide, con licenza in `LICENSE-Lucide.txt`. Le chiavi salvate per i profili non cambiano.
+
+- **Twitch, Instagram, YouTube, TikTok**: SVG originali dalla release [Simple Icons 16.41.0](https://github.com/simple-icons/simple-icons/releases/tag/16.41.0), rispettivamente icons/twitch.svg, icons/instagram.svg, icons/youtube.svg, icons/tiktok.svg. Slug e path sono incorporati senza modificarne la geometria nello sprite locale. Simple Icons non assegna licenze per singola icona; si applicano [disclaimer](https://github.com/simple-icons/simple-icons/blob/16.41.0/DISCLAIMER.md) e condizioni dei titolari dei marchi.

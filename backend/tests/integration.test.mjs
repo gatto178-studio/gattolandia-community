@@ -546,10 +546,8 @@ test("Studio Persone è owner-only, pubblica con conferma e sopravvive ai rilasc
 test("i link social di Persone usano marchi locali ammessi o il nome in chiaro", async () => {
   const source = await readTemplates();
   const peopleEditor = await readFile(new URL("../admin/people.js", import.meta.url), "utf8");
-  for (const id of ["discord", "github", "x", "link"]) assert.match(peopleEditor, new RegExp(`social-${id}`));
-  for (const id of ["twitch", "youtube", "instagram", "tiktok"]) assert.doesNotMatch(peopleEditor, new RegExp(`social-${id}`));
-  assert.match(peopleEditor, /Twitch · solo nome/);
-  assert.match(peopleEditor, /YouTube · solo nome/);
+  for (const id of ["discord", "github", "x", "link", "twitch", "instagram", "youtube", "tiktok"]) assert.match(peopleEditor, new RegExp(`social-${id}`));
+
   assert.match(peopleEditor, /people-social-mark/);
   const founderFallback = source.templates.get("chi-siamo.html");
   assert.match(founderFallback, /data-profile-social="twitch"[^>]*target="_blank" rel="noopener noreferrer"/);
@@ -571,10 +569,10 @@ test("i link social di Persone usano marchi locali ammessi o il nome in chiaro",
     ],
   };
   const preview = renderPeoplePreview(source.templates.get("chi-siamo.html"), [person]);
-  for (const id of ["discord", "github", "x"]) {
+  for (const id of ["discord", "github", "x", "twitch", "instagram", "youtube", "tiktok"]) {
     assert.match(preview, new RegExp(`/api/studio/people/preview-asset\\?path=assets%2Ficons\\.svg#social-${id}`), `l’anteprima Studio mostra ${id}`);
   }
-  for (const id of ["twitch", "youtube", "instagram", "tiktok"]) assert.doesNotMatch(preview, new RegExp(`#social-${id}`));
+
   for (const name of ["Twitch", "YouTube", "Instagram", "TikTok"]) assert.match(preview, new RegExp(name));
   assert.match(preview, /aria-label="GitHub"/);
   assert.match(preview, /aria-label="Discord"/);
@@ -584,13 +582,9 @@ test("i link social di Persone usano marchi locali ammessi o il nome in chiaro",
   const snapshot = await makeSnapshot({ source, catalog: [], people: [person], getMedia: async () => undefined, local: false });
   const about = Buffer.from(snapshot.members["chi-siamo.html"]).toString("utf8");
   const sprite = Buffer.from(snapshot.members["assets/icons.svg"]).toString("utf8");
-  for (const id of ["discord", "github", "x"]) {
+  for (const id of ["discord", "github", "x", "twitch", "instagram", "youtube", "tiktok"]) {
     assert.match(about, new RegExp(`assets/icons\\.svg#social-${id}`), `l’export usa il simbolo locale ${id}`);
     assert.match(sprite, new RegExp(`id="social-${id}"`));
-  }
-  for (const id of ["twitch", "youtube", "instagram", "tiktok"]) {
-    assert.doesNotMatch(about, new RegExp(`#social-${id}`));
-    assert.doesNotMatch(sprite, new RegExp(`id="social-${id}"`));
   }
   assert.match(about, /Twitch/);
   assert.match(about, /YouTube/);

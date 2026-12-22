@@ -174,10 +174,10 @@ const socialNames = Object.freeze({
   discord: "Discord", twitch: "Twitch", github: "GitHub", youtube: "YouTube",
   instagram: "Instagram", tiktok: "TikTok", x: "X", link: "Sito web",
 });
-const socialSymbols = new Set(["discord", "github", "x", "link"]);
+const socialSymbols = new Set(["discord", "github", "x", "link", "twitch", "instagram", "youtube", "tiktok"]);
 const socialVisibleNames = new Set(["discord", "twitch", "instagram", "tiktok", "x", "youtube"]);
 const socialViewBoxes = Object.freeze({
-  discord: "0 0 64 48", github: "0 0 98 96", x: "0 0 24 24", link: "0 0 24 24",
+  discord: "0 0 64 48", github: "0 0 98 96", x: "0 0 24 24", link: "0 0 24 24", twitch: "0 0 24 24", instagram: "0 0 24 24", youtube: "0 0 24 24", tiktok: "0 0 24 24",
 });
 
 export function legacyPeopleFromTemplate(template) {
