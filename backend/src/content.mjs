@@ -175,7 +175,7 @@ const socialNames = Object.freeze({
   instagram: "Instagram", tiktok: "TikTok", x: "X", link: "Sito web",
 });
 const socialSymbols = new Set(["discord", "github", "x", "link", "twitch", "instagram", "youtube", "tiktok"]);
-const peopleAssetVersion = "people-social-2";
+const peopleAssetVersion = "people-social-3";
 const socialViewBoxes = Object.freeze({
   discord: "0 0 64 48", github: "0 0 98 96", x: "0 0 24 24", link: "0 0 24 24", twitch: "0 0 24 24", instagram: "0 0 24 24", youtube: "0 0 24 24", tiktok: "0 0 24 24",
 });

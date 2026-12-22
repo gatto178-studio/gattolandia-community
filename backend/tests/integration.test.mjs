@@ -485,12 +485,12 @@ test("Studio Persone è owner-only, pubblica con conferma e sopravvive ai rilasc
     assert.match(roster, /https:\/\/github\.com\/example/);
     assert.match(roster, /<a href="https:\/\/github\.com\/example" target="_blank" rel="noopener noreferrer" aria-label="GitHub">/);
     for (const id of ["discord", "github", "x", "twitch", "instagram", "youtube", "tiktok", "link"]) {
-      assert.match(roster, new RegExp(`assets/icons\\.svg\\?v=people-social-2#social-${id}`), `il rilascio dello Studio usa l’icona cache-versioned ${id}`);
+      assert.match(roster, new RegExp(`assets/icons\\.svg\\?v=people-social-3#social-${id}`), `il rilascio dello Studio usa l’icona cache-versioned ${id}`);
     }
     assert.match(roster, /<span>Canale Twitch<\/span>/);
     assert.match(roster, /<span>Canale YouTube<\/span>/);
     assert.doesNotMatch(roster, /<span>(?:Discord|GitHub|X|Twitch|Instagram|YouTube|TikTok|Sito web)<\/span>/);
-    assert.match(roster, /assets\/css\/site\.css\?v=people-social-2/);
+    assert.match(roster, /assets\/css\/site\.css\?v=people-social-3/);
     assert.ok(publicFiles[`assets/persone/${uploaded.value.id}.webp`]);
     assert.equal(Object.keys(publicFiles).some((path) => path.endsWith(".original") || /community\.sqlite|config\.yml/.test(path)), false);
 
@@ -572,9 +572,9 @@ test("i link social di Persone usano marchi locali ammessi o il nome in chiaro",
   const founderFallback = source.templates.get("chi-siamo.html");
   assert.match(founderFallback, /data-profile-social="twitch"[^>]*target="_blank" rel="noopener noreferrer"/);
   assert.match(founderFallback, /data-profile-social="discord"[^>]*target="_blank" rel="noopener noreferrer"/);
-  assert.match(founderFallback, /aria-label="Twitch"><svg class="profile-social-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="assets\/icons\.svg\?v=people-social-2#social-twitch"><\/use><\/svg><\/a>/);
+  assert.match(founderFallback, /aria-label="Twitch"><svg class="profile-social-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="assets\/icons\.svg\?v=people-social-3#social-twitch"><\/use><\/svg><\/a>/);
   assert.match(founderFallback, /class="profile-social-icon profile-social-icon--discord" viewBox="0 0 64 48"/);
-  assert.match(founderFallback, /href="assets\/css\/site\.css\?v=people-social-2"/);
+  assert.match(founderFallback, /href="assets\/css\/site\.css\?v=people-social-3"/);
   const person = {
     id: "profilo-social-di-prova", name: "Profilo di prova", role: "Collaboratore", description: "Fixture locale.",
     image: { type: "asset", src: "assets/gatto-personale.webp", alt: "Avatar di prova" },
@@ -592,15 +592,15 @@ test("i link social di Persone usano marchi locali ammessi o il nome in chiaro",
   };
   const preview = renderPeoplePreview(source.templates.get("chi-siamo.html"), [person]);
   for (const id of ["discord", "github", "x", "twitch", "instagram", "youtube", "tiktok"]) {
-    assert.match(preview, new RegExp(`/api/studio/people/preview-asset\\?path=assets%2Ficons\\.svg&amp;v=people-social-2#social-${id}`), `l’anteprima Studio mostra ${id}`);
+    assert.match(preview, new RegExp(`/api/studio/people/preview-asset\\?path=assets%2Ficons\\.svg&amp;v=people-social-3#social-${id}`), `l’anteprima Studio mostra ${id}`);
   }
 
   for (const name of ["Canale test", "Canale"]) assert.match(preview, new RegExp(`<span>${name}<\\/span>`));
   for (const name of ["Twitch · Canale test", "YouTube · Canale", "Instagram · Instagram", "TikTok · TikTok"]) assert.doesNotMatch(preview, new RegExp(name));
   assert.match(preview, /aria-label="GitHub"/);
   assert.match(preview, /aria-label="Discord"/);
-  assert.match(preview, /href="\/studio\/css\/site\.css\?v=people-social-2"/);
-  assert.match(preview, /aria-label="GitHub"><svg[^>]*><use href="\/api\/studio\/people\/preview-asset\?path=assets%2Ficons\.svg&amp;v=people-social-2#social-github"><\/use><\/svg><\/a>/);
+  assert.match(preview, /href="\/studio\/css\/site\.css\?v=people-social-3"/);
+  assert.match(preview, /aria-label="GitHub"><svg[^>]*><use href="\/api\/studio\/people\/preview-asset\?path=assets%2Ficons\.svg&amp;v=people-social-3#social-github"><\/use><\/svg><\/a>/);
   assert.match(preview, /target="_blank" rel="noopener noreferrer"/);
   assert.match(preview, /profile-social-icon--link/);
 
@@ -609,17 +609,17 @@ test("i link social di Persone usano marchi locali ammessi o il nome in chiaro",
   const sprite = Buffer.from(snapshot.members["assets/icons.svg"]).toString("utf8");
   const css = Buffer.from(snapshot.members["assets/css/site.css"]).toString("utf8");
   for (const id of ["discord", "github", "x", "twitch", "instagram", "youtube", "tiktok"]) {
-    assert.match(about, new RegExp(`assets/icons\\.svg\\?v=people-social-2#social-${id}`), `l’export usa il simbolo locale aggiornato ${id}`);
+    assert.match(about, new RegExp(`assets/icons\\.svg\\?v=people-social-3#social-${id}`), `l’export usa il simbolo locale aggiornato ${id}`);
     assert.match(sprite, new RegExp(`id="social-${id}"`));
   }
-  assert.match(about, /href="assets\/css\/site\.css\?v=people-social-2"/);
+  assert.match(about, /href="assets\/css\/site\.css\?v=people-social-3"/);
   assert.doesNotMatch(about, /Twitch ·|YouTube ·|Instagram ·|TikTok ·/);
   assert.match(css, /\.person-card-image\s*\{[^}]*flex:\s*0 0 clamp\(4\.2rem,\s*12vw,\s*8rem\)/);
   assert.match(css, /\.person-card-image \.studio-mark\s*\{[^}]*width:\s*100%;[^}]*height:\s*100%;[^}]*object-fit:\s*cover/);
   assert.match(css, /\.profile-links a:hover\s*\{\s*color:\s*var\(--amber\)/);
   assert.doesNotMatch(css, /\.profile-links a:hover\s*\{[^}]*box-shadow/);
   for (const base of ["https://gattolandia.gattogamer178.it/", "https://gattolandia.gattogamer178.it/gattolandia-community/"]) {
-    assert.equal(new URL("assets/icons.svg?v=people-social-2#social-twitch", base).pathname,
+    assert.equal(new URL("assets/icons.svg?v=people-social-3#social-twitch", base).pathname,
       new URL("assets/icons.svg", base).pathname, `lo sprite resta relativo anche sotto ${base}`);
   }
   assert.doesNotMatch(sprite, /raw\.githubusercontent\.com|simpleicons\.org|brand\.twitch\.com/);
