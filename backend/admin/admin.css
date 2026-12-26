@@ -290,3 +290,45 @@
   .studio-columns { grid-template-columns: minmax(0, 1fr); }
   .studio-columns > * { border-inline-end: 0; border-block-end: 1px solid var(--line); }
 }
+
+.studio { --night:#0a2427; --deep:#06191c; --surface:#123235; --line:#426164; }
+.studio .studio-button:hover,.studio .studio-sections [aria-current] { border-color:var(--amber); color:var(--amber); }
+.road-work { display:grid; grid-template-columns:minmax(18rem,1fr) 2fr; gap:1.5rem; }
+.road-work > div { background:var(--deep); border:1px solid var(--line); padding:1.2rem; min-width:0; }
+.road-work :is(h2,h3) { font-size:1.25rem; margin-bottom:1rem; }
+#road-status { min-height:2.5rem; color:var(--amber); }
+#road-list { padding:0; counter-reset:phase; }
+#road-list li,.road-task { display:flex; gap:.3rem; align-items:center; margin-bottom:.55rem; }
+#road-list li::before { counter-increment:phase; content:counter(phase,decimal-leading-zero); color:var(--amber); }
+#road-list li button:first-child { flex:1; text-align:left; overflow-wrap:anywhere; }
+#road-list [aria-current] { background:#433e29; border-color:var(--amber); }
+#road-editor label { display:block; flex:1; min-width:0; margin-bottom:.8rem; }
+#road-editor label :is(input,textarea,select) { display:block; width:100%; min-width:0; margin-top:.3rem; padding:.65rem; font:inherit; background:var(--surface); color:var(--ivory); border:1px solid var(--line); }
+#road-editor textarea { min-height:6rem; }
+#road-editor input[type=checkbox] { width:1.4rem; height:1.4rem; accent-color:var(--amber); }
+#road-review iframe { width:100%; height:70vh; border:1px solid var(--line); }
+@media(max-width:60rem) {
+  .road-work { grid-template-columns:minmax(0,1fr); }
+  .road-task { flex-wrap:wrap; }
+  .road-task label { flex-basis:80% !important; }
+}
+
+.studio { --night:#081a20; --deep:#07161a; --surface:#122a30; --line:#32474a; --amber:#ffc183; }
+.studio :is(.studio-button,.button,input,textarea,select,.studio-sections a,.road-work>div) { border-radius:.45rem; }
+.studio-sections a { min-height:44px; display:flex; align-items:center; }
+.road-task { padding:.65rem 0; border-top:1px solid var(--line); }
+#road-editor .studio-button { margin:.2rem; }
+#road-editor > button:last-child { color:#ffb598; }
+.studio :is(.studio-header,.studio-workspace,.studio-controls,.studio-columns) > * { min-width:0; overflow-wrap:anywhere; }
+@media(min-width:82rem) {
+  .studio { padding-left:12rem; }
+  .studio-sections { position:fixed; inset:0 auto 0 0; width:12rem; padding:2rem .8rem; flex-direction:column; align-items:stretch; overflow:auto; flex-wrap:nowrap; background:var(--deep); border-right:1px solid var(--line); }
+  .studio-sections::before { content:"GATTOLANDIA"; font-weight:bold; letter-spacing:.12em; color:var(--amber); margin:0 .6rem 2rem; }
+}
+@media(max-width:45rem) {
+  .studio-sections { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .studio-sections a { font-size:.9rem; }
+  .road-work > div { padding:.65rem; }
+  #road-list button { padding:.35rem; min-width:40px; }
+  .road-task label { flex-basis:70% !important; }
+}

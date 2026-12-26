@@ -3,17 +3,17 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="La galleria pubblica del mondo di Gattolandia è in costruzione.">
+  <meta name="description" content="Esplora paesaggi, biomi, vulcani e costruzioni nelle immagini di gioco di Gattolandia.">
   <title>Galleria del mondo · Gattolandia</title>
   <link rel="canonical" href="https://gattolandia.gattogamer178.it/galleria.html">
   <meta property="og:type" content="website">
   <meta property="og:locale" content="it_IT">
   <meta property="og:site_name" content="Gattolandia">
   <meta property="og:title" content="Galleria del mondo · Gattolandia">
-  <meta property="og:description" content="La galleria pubblica del mondo di Gattolandia è in costruzione.">
+  <meta property="og:description" content="Esplora paesaggi, biomi, vulcani e costruzioni nelle immagini di gioco di Gattolandia.">
   <meta property="og:url" content="https://gattolandia.gattogamer178.it/galleria.html">
-  <meta property="og:image" content="https://gattolandia.gattogamer178.it/assets/hero.webp">
-  <meta property="og:image:alt" content="Illustrazione concettuale dell’isola di Gattolandia">
+  <meta property="og:image" content="https://gattolandia.gattogamer178.it/assets/viaggio/ciliegi.webp">
+  <meta property="og:image:alt" content="Ciliegi in fiore">
   <link rel="icon" href="assets/gattolandia-icon-32.png" type="image/png" sizes="32x32">
   <link rel="icon" href="assets/gattolandia-icon-16.png" type="image/png" sizes="16x16">
   <link rel="stylesheet" href="assets/css/site.css">
@@ -27,45 +27,34 @@
         <img class="nav-symbol" src="assets/gattolandia-simbolo.webp" alt="" width="111" height="112">
         <img class="nav-wordmark" src="assets/wordmark.webp" alt="Gattolandia · Home" width="2172" height="724">
       </a>
-      <button class="menu-toggle" type="button" aria-controls="menu" aria-expanded="false" hidden>Menu <span class="menu-icon" aria-hidden="true"></span></button>
+      <button class="motion" type="button" aria-pressed="false" aria-label="Riduci animazioni" hidden><span aria-hidden="true">Ⅱ</span><span class="motion-label">Riduci animazioni</span></button>
+      <button class="menu-toggle" aria-label="Menu" type="button" aria-controls="menu" aria-expanded="false" hidden>Menu <span class="menu-icon" aria-hidden="true"></span></button>
       <nav class="site-nav" id="menu" aria-label="Navigazione principale">
         <a href="mondo.html">Il mondo</a>
         <a href="roadmap.html">Roadmap</a>
-        <a href="segui.html">Aggiornamenti</a>
-        <a href="collabora.html" class="nav-cta">Collabora</a>
+        <a href="diario.html">Diario e novità</a>
+        <a href="galleria.html" aria-current="page">Galleria</a>
+        <a href="collabora.html">Collabora</a>
         <a href="chi-siamo.html">Chi siamo</a>
-        <a class="nav-secondary" href="galleria.html" aria-current="page">Galleria</a>
       </nav>
     </div>
   </header>
   <main id="contenuto" tabindex="-1">
-    <header class="page-intro">
-      <svg class="topography" viewBox="0 0 1200 670" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-  <g class="contours">
-    <path d="M-145 128C-52 214 139 208 191 123S313 24 372 42 478 12 494-78"/>
-    <path d="M-141 149C-47 235 151 225 210 137S310 47 375 59 498 25 506-75"/>
-    <path d="M-137 170C-40 256 169 245 231 150S328 68 381 76 510 42 518-70"/>
-    <path d="M-133 191C-30 279 186 261 253 161S331 90 388 94 524 53 531-61"/>
-    <path d="M-129 215C-15 306 212 279 269 174S338 112 396 112 542 64 547-54"/>
-    <path d="M-125 239C-7 327 228 300 288 187S346 130 405 131 560 78 563-49"/>
-    <path d="M-140 424C-23 384 36 411 74 478S182 585 259 541 367 453 423 484 450 574 503 604 608 556 645 612 633 702 605 735"/>
-    <path d="M-140 444C-19 402 22 433 58 492S177 611 267 560 366 477 409 499 432 585 491 621 599 578 628 625 610 708 581 733"/>
-    <path d="M-139 465C-28 422 9 446 46 505S171 638 275 580 363 495 394 514 423 609 478 642 596 601 610 640 586 709 556 731"/>
-    <path d="M-137 486C-26 441-4 463 33 522S171 663 283 600 355 520 380 528 402 623 465 661 577 619 594 653 559 711 533 730"/>
-    <path d="M931-38C926 74 1056 61 1089 137S1033 238 1061 299 1172 338 1203 405 1171 492 1103 503 1003 585 1031 685"/>
-    <path d="M951-36C949 59 1072 49 1107 132S1051 234 1080 290 1186 318 1220 395 1191 502 1113 521 1022 593 1050 685"/>
-    <path d="M970-35C970 44 1085 35 1125 127S1069 226 1099 282 1209 314 1238 385 1203 520 1124 538 1041 597 1068 683"/>
-    <path d="M990-34C991 30 1105 29 1144 122S1086 223 1119 275 1229 308 1256 380 1218 533 1135 556 1060 602 1087 681"/>
-  </g>
-</svg>
-      <div class="shell">
-        <p class="eyebrow">Il mondo</p>
-        <h1>Galleria del mondo</h1>
-        <p class="lead">Illustrazioni di progetto della superficie, del sottosuolo e della foce orientale.</p>
+    <header class="panorama">
+      <img src="assets/viaggio/ciliegi.webp" srcset="assets/viaggio/ciliegi-m.webp 900w, assets/viaggio/ciliegi.webp 1920w" sizes="100vw" alt="" fetchpriority=high>
+      <div class="shell"><p class="kicker">Gattolandia &nbsp; / &nbsp; Galleria</p>
+        <h1>Galleria</h1><p>La geografia di Gattolandia attraverso immagini reali di gioco.</p>
       </div>
     </header>
     <div class="shell page-body">
-      <section aria-labelledby="gallery-concept">
+      <div class="filters" data-filters></div><div class="concept-gallery mosaic"><figure data-kind="Biomi"><a href="assets/viaggio/autunno.webp"><img src="assets/viaggio/autunno.webp" srcset="assets/viaggio/autunno-m.webp 900w, assets/viaggio/autunno.webp 1920w" sizes="(max-width: 700px) 100vw, 48vw" alt="Foresta autunnale" loading=lazy></a><figcaption>Foresta autunnale<small>Biomi</small></figcaption></figure>
+<figure data-kind="Paesaggi"><a href="assets/viaggio/ghiaccio.webp"><img src="assets/viaggio/ghiaccio.webp" srcset="assets/viaggio/ghiaccio-m.webp 900w, assets/viaggio/ghiaccio.webp 1920w" sizes="(max-width: 700px) 100vw, 48vw" alt="Notte sui ghiacci" loading=lazy></a><figcaption>Notte sui ghiacci<small>Paesaggi</small></figcaption></figure>
+<figure data-kind="Vulcani"><a href="assets/viaggio/cratere.webp"><img src="assets/viaggio/cratere.webp" srcset="assets/viaggio/cratere-m.webp 900w, assets/viaggio/cratere.webp 1920w" sizes="(max-width: 700px) 100vw, 48vw" alt="Dentro il cratere" loading=lazy></a><figcaption>Dentro il cratere<small>Vulcani</small></figcaption></figure>
+<figure data-kind="Oceani"><a href="assets/viaggio/oceano.webp"><img src="assets/viaggio/oceano.webp" srcset="assets/viaggio/oceano-m.webp 900w, assets/viaggio/oceano.webp 1920w" sizes="(max-width: 700px) 100vw, 48vw" alt="Sotto la superficie" loading=lazy></a><figcaption>Sotto la superficie<small>Oceani</small></figcaption></figure>
+<figure data-kind="Biomi"><a href="assets/viaggio/ciliegi.webp"><img src="assets/viaggio/ciliegi.webp" srcset="assets/viaggio/ciliegi-m.webp 900w, assets/viaggio/ciliegi.webp 1920w" sizes="(max-width: 700px) 100vw, 48vw" alt="Ciliegi in fiore" loading=lazy></a><figcaption>Ciliegi in fiore<small>Biomi</small></figcaption></figure>
+<figure data-kind="Strutture"><a href="assets/viaggio/fortezza.webp"><img src="assets/viaggio/fortezza.webp" srcset="assets/viaggio/fortezza-m.webp 900w, assets/viaggio/fortezza.webp 1920w" sizes="(max-width: 700px) 100vw, 48vw" alt="La fortezza" loading=lazy></a><figcaption>La fortezza<small>Strutture</small></figcaption></figure>
+<figure data-kind="Paesaggi"><a href="assets/viaggio/tramonto.webp"><img src="assets/viaggio/tramonto.webp" srcset="assets/viaggio/tramonto-m.webp 900w, assets/viaggio/tramonto.webp 1920w" sizes="(max-width: 700px) 100vw, 48vw" alt="Pianure al tramonto" loading=lazy></a><figcaption>Pianure al tramonto<small>Paesaggi</small></figcaption></figure></div>
+      <section class="band" aria-labelledby="gallery-concept">
         <h2 id="gallery-concept">Concept</h2>
         <div class="concept-gallery" data-gallery-concepts>
           <figure><a href="assets/atlante/01-isola-oro.webp"><img src="assets/atlante/01-isola-oro.webp" alt="Isola a forma di gatto con due laghi e una torre" width="1254" height="1254" loading="lazy"><span class="sr-only">Apri a dimensione originale</span></a><figcaption>L’isola in superficie</figcaption></figure>
@@ -74,8 +63,8 @@
         </div>
       </section>
       <section class="prose content-rule">
-        <h2>Screenshot di gioco</h2>
-        <p data-gallery-empty>In preparazione. Le immagini qui sopra illustrano la geografia prevista.</p>
+        <h2>Altri screenshot di gioco</h2>
+
         <a class="text-link" href="mondo.html">Conosci il mondo <span aria-hidden="true">→</span></a>
         <div class="concept-gallery" data-gallery-game></div>
       </section>
@@ -89,7 +78,7 @@
   <footer class="site-footer">
     <div class="shell">
       <div class="footer-main">
-        <p class="footer-title">Costruiamolo insieme</p>
+        <a class="footer-title" href="index.html"><img src="assets/wordmark.webp" width="2172" height="724" loading="lazy" alt="Gattolandia"></a>
         <nav aria-label="Collegamenti nel footer">
           <a href="chi-siamo.html">Chi siamo</a>
           <a href="diario.html">Diario</a>

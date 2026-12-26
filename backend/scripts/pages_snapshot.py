@@ -17,15 +17,18 @@ PAGES = {
     "index.html", "mondo.html", "roadmap.html", "diario.html", "galleria.html",
     "chi-siamo.html", "collabora.html", "privacy.html", "segui.html", ".nojekyll", "robots.txt", "sitemap.xml",
     "assets/css/site.css", "assets/js/site.js", "assets/js/forms.js",
-    "assets/gattolandia-simbolo.webp", "assets/gattolandia-icon-16.png", "assets/gattolandia-icon-32.png", "assets/icons.svg", "assets/LICENSE-Lucide.txt", "assets/hero.webp", "assets/hero-small.webp",
-    "assets/isola.webp", "assets/isola-small.webp", "assets/isola-marchio.webp", "assets/wordmark.webp",
+    "assets/gattolandia-simbolo.webp", "assets/gattolandia-icon-16.png", "assets/gattolandia-icon-32.png", "assets/icons.svg", "assets/LICENSE-Lucide.txt", "assets/hero.webp",
+    "assets/wordmark.webp",
     "assets/gatto-personale.webp", "assets/studio.webp",
     "assets/fonts/Sora.ttf", "assets/fonts/Manrope.ttf", "assets/fonts/OFL-Sora.txt", "assets/fonts/OFL-Manrope.txt",
     "assets/js/atlante.js", "assets/atlante/01-isola-oro.webp", "assets/atlante/02-sezione-carsica.webp",
-    "assets/atlante/01-isola-oro-800.webp", "assets/atlante/02-sezione-carsica-800.webp",
+    "assets/js/nilo.js", "assets/js/carta.js", "assets/carta/mondo.webp", "assets/carta/isola.webp",
 }
-for shot, count in (("isola", 64), ("mondo", 24)):
-    PAGES.update(f"assets/atlante/{shot}-{frame:03}.webp" for frame in range(count))
+for level, cols, rows in [(1, 4, 4), (2, 8, 7), (3, 16, 14), ("g", 4, 5)]:
+    PAGES.update(f"assets/carta/{level}-{x}-{y}.webp" for x in range(cols) for y in range(rows))
+for name in ["prato", "neve", "fortezza", "autunno", "ciliegi", "ghiaccio", "oceano", "tramonto", "cratere", *range(28)]:
+    PAGES.update(f"assets/viaggio/{name}{size}.webp" for size in ("", "-m"))
+PAGES.update(f"assets/atlante/mondo-{frame:03}.webp" for frame in range(24))
 
 REVISION = r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}"
 GENERATED = re.compile(r"(diario/[a-z0-9]+(?:-[a-z0-9]+)*\.html|assets/diario/misure\.css|assets/(?:diario|galleria|persone)/" + REVISION + r"\.webp)")

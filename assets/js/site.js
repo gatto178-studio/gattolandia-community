@@ -4,6 +4,7 @@ if (menu) {
   const header = menu.closest(".site-header");
   header.dataset.menuReady = "";
   menu.hidden = false;
+  header.querySelectorAll("nav a").forEach(link => link.addEventListener("click", () => menu.setAttribute("aria-expanded", "false")));
 
   menu.addEventListener("click", () => {
     const expanded = menu.getAttribute("aria-expanded") === "true";
@@ -16,144 +17,6 @@ if (menu) {
       menu.focus();
     }
   });
-}
-
-function enableRoadmap(roadmap) {
-  const stages = Array.from(roadmap.querySelectorAll(".stage"));
-  const links = Array.from(roadmap.querySelectorAll('a[href^="#tappa-"]'));
-  const toolbar = roadmap.querySelector(".stage-toolbar");
-  const controls = Array.from(toolbar.querySelectorAll("button"));
-  const counter = toolbar.querySelector("[data-counter]");
-  const status = roadmap.querySelector("[data-stage-status]");
-  const map = roadmap.querySelector(".route-map");
-  const overview = roadmap.querySelector("[data-map-overview]");
-  let selected = 0;
-
-  function mapPoint(index) {
-    if (index < 0) delete map.dataset.mapPoint;
-    else map.dataset.mapPoint = String(index + 1);
-    overview.setAttribute("aria-disabled", String(index < 0));
-  }
-
-  overview.hidden = false;
-  overview.addEventListener("click", () => {
-    if (overview.getAttribute("aria-disabled") === "true") return;
-    if (stages.some((stage) => "#" + stage.id === location.hash)) {
-      history.pushState(null, "", location.pathname + location.search);
-    }
-    syncHash();
-  });
-  map.addEventListener("focusin", (event) => {
-    if (!map.dataset.mapPoint || !event.target.matches(".pin:focus-visible")) return;
-    const pin = event.target.getBoundingClientRect();
-    const area = map.getBoundingClientRect();
-    if (pin.left < area.left || pin.right > area.right || pin.top < area.top || pin.bottom > area.bottom) {
-      mapPoint(stages.findIndex((stage) => "#" + stage.id === event.target.hash));
-    }
-  });
-
-  function select(index, announce = false) {
-    selected = index;
-    const stage = stages[index];
-    const current = "#" + stage.id;
-    stages.forEach((item) => { item.hidden = item !== stage; });
-    links.forEach((link) => {
-      if (link.hash === current) {
-        link.setAttribute("aria-current", "location");
-      } else {
-        link.removeAttribute("aria-current");
-      }
-    });
-    controls[0].setAttribute("aria-disabled", String(index === 0));
-    controls[1].setAttribute("aria-disabled", String(index === stages.length - 1));
-    counter.textContent = String(index + 1).padStart(2, "0");
-    const title = stage.querySelector("h2").textContent;
-    const label = location.hash === current ? "Selezionata" : "In evidenza";
-    const message = label + " · " + title;
-    if (announce || status.textContent !== message) status.textContent = message;
-  }
-
-  function syncHash() {
-    const index = stages.findIndex((stage) => "#" + stage.id === location.hash);
-    select(Math.max(index, 0), roadmap.hasAttribute("data-ready"));
-    mapPoint(index);
-  }
-
-  function openStage(index) {
-    const hash = "#" + stages[index].id;
-    if (location.hash !== hash) {
-      history.pushState(null, "", hash);
-    }
-    select(index, true);
-    mapPoint(index);
-  }
-
-  links.forEach((link) => {
-    link.addEventListener("click", (event) => {
-      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) {
-        return;
-      }
-      event.preventDefault();
-      openStage(stages.findIndex((stage) => "#" + stage.id === link.hash));
-      const detail = stages[selected];
-      detail.focus({ preventScroll: true });
-      const title = detail.querySelector("h2");
-      const firstLine = title.nextElementSibling;
-      const bounds = title.getBoundingClientRect();
-      if (bounds.top < 0 || firstLine.getBoundingClientRect().bottom > innerHeight) {
-        title.scrollIntoView({ block: "center" });
-      }
-    });
-  });
-
-  controls.forEach((button) => {
-    button.addEventListener("click", () => {
-      if (button.getAttribute("aria-disabled") !== "true") {
-        openStage(selected + Number(button.dataset.step));
-      }
-    });
-  });
-
-  syncHash();
-  roadmap.dataset.ready = "";
-  toolbar.hidden = false;
-  window.addEventListener("hashchange", syncHash);
-  window.addEventListener("popstate", syncHash);
-}
-
-const roadmap = document.querySelector("[data-roadmap]");
-const homeMap = document.querySelector("[data-home-map]");
-if (roadmap) enableRoadmap(roadmap);
-else if (homeMap && /^https?:$/.test(location.protocol)) {
-  fetch("roadmap.html", { mode: "same-origin", credentials: "omit" }).then(async (response) => {
-    if (!response.ok) return;
-    const template = document.createElement("template");
-    template.innerHTML = await response.text();
-    const map = template.content.querySelector("[data-roadmap]");
-    const focus = template.content.querySelector("[data-weekly]");
-    if (map) {
-      homeMap.replaceChildren(map);
-      enableRoadmap(map);
-    }
-    if (focus) {
-      focus.removeAttribute("id");
-      document.querySelector("[data-home-focus]").replaceChildren(focus);
-    }
-  }).catch(() => { /* Keep the fallback links reachable. */ });
-}
-const latest = document.querySelector("[data-latest-update]");
-if (latest?.firstElementChild?.matches("a") && /^https?:$/.test(location.protocol)) {
-  fetch("roadmap.html", { mode: "same-origin", credentials: "omit" }).then(async (response) => {
-    if (!response.ok) return;
-    const source = new DOMParser().parseFromString(await response.text(), "text/html");
-    const focus = source.querySelector("[data-weekly]");
-    if (!focus) return;
-    focus.querySelector(".eyebrow")?.remove();
-    const title = document.createElement("h3");
-    title.textContent = focus.querySelector("h2").textContent;
-    focus.querySelector("h2").replaceWith(title);
-    latest.replaceChildren(...focus.children);
-  }).catch(() => { /* Keep the fallback link. */ });
 }
 
 const galleries = document.querySelectorAll(".concept-gallery, [data-gallery-estuary], [data-gallery-diary]");
@@ -175,7 +38,40 @@ if (galleries.length && typeof HTMLDialogElement !== "undefined" && HTMLDialogEl
   box.append(form, figure);
   document.body.append(box);
 
-  let opener;
+  let opener, current, touch;
+  caption.setAttribute("aria-live", "polite");
+  function show(link) {
+    current = link;
+    picture.src = link.href;
+    picture.alt = link.querySelector("img").alt;
+    const label = link.closest("figure").querySelector("figcaption");
+    caption.textContent = label?.innerText.replaceAll("\n", " · ") || picture.alt;
+    if (!document.documentElement.hasAttribute("data-still")) {
+      picture.animate?.([{opacity:.7},{opacity:1}], {duration:220,easing:"ease-out"});
+    }
+  }
+  function move(step) {
+    const links = [...galleries].flatMap(group => [...group.querySelectorAll("figure a[href]")])
+      .filter(link => link.querySelector("img") && link.getClientRects().length);
+    if (links.length) show(links[(links.indexOf(current) + step + links.length) % links.length]);
+  }
+  for (const step of [-1, 1]) {
+    const button = document.createElement("button");
+    button.textContent = step < 0 ? "←" : "→";
+    button.setAttribute("aria-label", step < 0 ? "Precedente" : "Successiva");
+    button.onclick = () => move(step);
+    box.append(button);
+  }
+  box.addEventListener("keydown", event => {
+    if (event.key === "ArrowLeft") move(-1);
+    if (event.key === "ArrowRight") move(1);
+  });
+  box.addEventListener("touchstart", e => { touch = e.touches.length === 1 ? e.touches[0] : null; }, { passive: true });
+  box.addEventListener("touchend", e => {
+    if (!touch) return;
+    const dx = touch.clientX - e.changedTouches[0].clientX;
+    if (Math.abs(dx) > Math.max(50, Math.abs(touch.clientY - e.changedTouches[0].clientY))) move(Math.sign(dx));
+  });
   box.addEventListener("close", () => {
     picture.removeAttribute("src");
     opener?.focus({ preventScroll: true });
@@ -188,10 +84,146 @@ if (galleries.length && typeof HTMLDialogElement !== "undefined" && HTMLDialogEl
     if (!thumb) return;
     event.preventDefault();
     opener = link;
-    picture.src = link.href;
-    picture.alt = thumb.alt;
-    caption.textContent = link.closest("figure").querySelector("figcaption")?.textContent || "";
+    show(link);
     box.showModal();
     close.focus();
   });
+}
+
+if (location.pathname.endsWith("/segui.html")) {
+  const section = ["#avvisi-titolo", "#archivio", "#articoli"].includes(location.hash) ? location.hash : "#ultimo";
+  location.replace("diario.html" + location.search + section);
+}
+function openPhase() {
+  if (/^#tappa-\d+$/.test(location.hash)) document.getElementById(location.hash.slice(1))?.setAttribute("open", "");
+}
+openPhase();
+window.addEventListener("hashchange", openPhase);
+
+function filters(bar, items, category, all) {
+  const values = [all, ...new Set(items.map(category))];
+  for (const value of values) {
+    const control = document.createElement("button");
+    control.textContent = value;
+    control.setAttribute("aria-pressed", String(value === all));
+    control.onclick = () => {
+      for (const button of bar.children) button.setAttribute("aria-pressed", String(button === control));
+      for (const item of items) item.hidden = value !== all && category(item) !== value;
+    };
+    bar.append(control);
+  }
+}
+const journalNav = document.querySelector("nav.filters");
+if (journalNav) {
+  function markSection() {
+    for (const link of journalNav.children) {
+      if (link.hash === (location.hash || "#ultimo")) link.setAttribute("aria-current", "location");
+      else link.removeAttribute("aria-current");
+    }
+  }
+  window.addEventListener("hashchange", markSection);
+  markSection();
+}
+const galleryBar = document.querySelector("[data-filters]");
+if (galleryBar) {
+  const groups = [...document.querySelectorAll(".mosaic figure, .mosaic ~ section")];
+  for (const group of groups) if (!group.querySelector("figure") && !group.dataset.kind) group.hidden = true;
+  filters(galleryBar, groups.filter(group => !group.hidden), item => item.dataset.kind || item.querySelector("h2").textContent, "Tutte");
+}
+const archive = document.querySelector(".diary-archive");
+if (archive) {
+  const bar = document.createElement("div");
+  bar.className = "filters";
+  archive.querySelector("ol").before(bar);
+  filters(bar, [...archive.querySelectorAll("li")], item => item.querySelector(".diary-category")?.textContent || "Senza categoria", "Tutti");
+}
+
+if ("IntersectionObserver" in window) {
+  const observer = new IntersectionObserver(entries => {
+    for (const entry of entries) if (entry.isIntersecting) {
+      entry.target.classList.add("arrived");
+      observer.unobserve(entry.target);
+    }
+  });
+  document.querySelectorAll(".band > h2, .mosaic figure, .phase").forEach(el => observer.observe(el));
+}
+
+// The explicit site preference takes precedence on machines reporting reduced motion.
+const contents = document.querySelector(".contents");
+if (contents && matchMedia("(max-width:76rem)").matches) contents.open = false;
+const root = document.documentElement;
+const motionButton = document.querySelector(".motion");
+const homeScene = document.querySelector("#nilo");
+const skies = [
+  [0,[235,235,216],[255,250,231],[255,192,128]],
+  [8,[211,195,162],[239,220,184],[236,165,99]],
+  [11,[68,51,48],[86,64,58],[255,194,132]],
+  [15,[6,21,34],[16,39,57],[162,226,217]],
+  [18,[9,25,39],[19,41,57],[177,224,220]],
+  [24,[40,55,49],[55,73,62],[255,193,128]],
+  [27,[8,26,30],[19,45,48],[255,192,128]],
+];
+let lastTone;
+function setAtmosphere(position) {
+  const phase = root.hasAttribute("data-still") ? 27 : Math.round(position*8)/8;
+  if (lastTone === phase) return;
+  lastTone = phase;
+  const i = skies.findIndex(sky => sky[0] >= phase);
+  const a = skies[Math.max(0,i-1)], b = skies[i];
+  const weight = (phase-a[0])/(b[0]-a[0] || 1);
+  function mix(column) {
+    return a[column].map((v,j) => Math.round(v+(b[column][j]-v)*weight));
+  }
+  const ground = mix(1);
+  const bright = ground[1] >= 118;
+  root.toggleAttribute("data-day",bright);
+  root.toggleAttribute("data-twilight",ground[1] >= 80 && ground[1] <= 170);
+  for (const [key,value] of [["night",ground],["surface",mix(2)],["action",mix(3)]]) {
+    root.style.setProperty("--"+key,"rgb("+value.join(",")+")");
+  }
+}
+
+let pageLength = 1, themeFrame;
+function syncTheme() {
+  themeFrame = 0;
+  if (!homeScene) {
+    const fraction = Math.min(1, Math.max(0,scrollY/pageLength));
+    // Cover, copper dusk, deep night, then the dawn palette in the footer.
+    setAtmosphere(fraction < .3 ? 27 - fraction * (16/.3) : 11 + (fraction-.3) * (16/.7));
+  }
+}
+function preference(still) {
+  root.toggleAttribute("data-still",still);
+  motionButton.setAttribute("aria-pressed",String(still));
+  motionButton.firstElementChild.textContent = still ? "▶" : "Ⅱ";
+  motionButton.lastElementChild.textContent = still ? "Attiva animazioni" : "Riduci animazioni";
+  motionButton.setAttribute("aria-label",motionButton.lastElementChild.textContent);
+  motionButton.title = motionButton.lastElementChild.textContent;
+  setAtmosphere(homeScene ? 0 : 27);
+  syncTheme();
+  window.dispatchEvent(new Event("motionchange"));
+}
+if (motionButton) {
+  let still = false;
+  try { still = localStorage.getItem("gatto-motion") === "still"; } catch { /* storage unavailable */ }
+  motionButton.hidden = false;
+  preference(still);
+  motionButton.onclick = () => {
+    const off = !root.hasAttribute("data-still");
+    const start = homeScene?.offsetTop;
+    const before = homeScene?.offsetHeight;
+    preference(off);
+    if (homeScene && scrollY > start) {
+      const after = homeScene.offsetHeight;
+      window.scrollTo({top: scrollY >= start+before ? scrollY+after-before : 0, behavior:"instant"});
+    }
+    try { localStorage.setItem("gatto-motion", off ? "still" : "full"); } catch { /* session only */ }
+  };
+  if (!homeScene) {
+    new ResizeObserver(() => {
+      pageLength = Math.max(1,document.body.offsetHeight-innerHeight);
+      syncTheme();
+    }).observe(document.body);
+    window.addEventListener("scroll", () => { themeFrame ||= requestAnimationFrame(syncTheme); }, { passive:true });
+  }
 }

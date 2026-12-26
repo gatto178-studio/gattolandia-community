@@ -6,7 +6,7 @@ import express from "express";
 import { unzipSync } from "fflate";
 import { configuration, HttpError } from "./config.mjs";
 import { openDatabase } from "./db.mjs";
-import { publicFiles, renderHome, siteRoot } from "./content.mjs";
+import { publicFiles, renderOverview, siteRoot } from "./content.mjs";
 import { security } from "./security.mjs";
 import { mountForms } from "./forms.mjs";
 import { mountStudio } from "./studio.mjs";
@@ -69,6 +69,9 @@ export async function createService(config, hooks) {
   });
   app.get("/studio/admin.js", auth.session, async (_req, res) => res.type("js").send(await readFile(new URL("admin.js", studioFiles))));
   app.get("/studio/gallery.js", auth.session, async (_req, res) => res.type("js").send(await readFile(new URL("gallery.js", studioFiles))));
+  app.get(["autunno", "autunno-m", "ghiaccio-m", "prato-m", "neve-m", "ciliegi-m", "fortezza-m", "cratere-m", "oceano-m", "tramonto-m"].map(name => "/studio/" + name + ".webp"), auth.session, auth.owner, async (req, res) =>
+    res.type("webp").send(await readFile(new URL("assets/viaggio/" + req.path.split("/").pop(), siteRoot))));
+  app.get("/studio/roadmap.js", auth.session, auth.owner, async (_req, res) => res.type("js").send(await readFile(new URL("roadmap.js", studioFiles))));
   app.get("/studio/people.js", auth.session, auth.owner, async (_req, res) => res.type("js").send(await readFile(new URL("people.js", studioFiles))));
   app.get("/studio/response.mjs", auth.session, async (_req, res) => res.type("js").send(await readFile(new URL("response.mjs", studioFiles))));
   app.get("/studio/follower.js", async (_req, res) => res.type("js").send(await readFile(new URL("follower.js", studioFiles))));
@@ -110,10 +113,10 @@ export async function createService(config, hooks) {
     app.get("/{*path}", async (req, res) => {
       const path = publicPath(req.path);
       if (req.path === "/gattolandia-community") return res.redirect(302, "/gattolandia-community/");
-      if (path === "index.html") {
-        const [index, roadmap] = await Promise.all(["index.html", "roadmap.html"].map(
-          (name) => readFile(new URL(name, siteRoot), "utf8")));
-        return res.type("html").send(renderHome(index, roadmap));
+      if (["index.html", "roadmap.html", "diario.html"].includes(path)) {
+        const live = await db.get("SELECT roadmap FROM releases WHERE status='online' ORDER BY created DESC,updated DESC,id DESC LIMIT 1");
+        return res.type("html").send(renderOverview(await readFile(new URL(path, siteRoot), "utf8"),
+          live?.roadmap ? JSON.parse(live.roadmap) : undefined));
       }
       if (publicFiles.includes(path)) return res.type(type(path)).send(await readFile(new URL(path, siteRoot)));
       throw new HttpError(404, "Pagina non trovata.");

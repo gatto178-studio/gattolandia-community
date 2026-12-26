@@ -383,3 +383,11 @@ precedente con il Compose di rollback già descritto. Non riutilizzare il volume
 migrato con un binario che legge solo lo schema 5. Il rollback del backend non
 annulla né pubblica una release Pages: l’ultimo snapshot già online rimane
 immutato.
+
+## Studio e Roadmap (schema 7)
+
+La migrazione 007 conserva il registro delle release, aggiunge il tipo roadmap, la colonna del catalogo e la tabella delle bozze. Le release precedenti senza catalogo usano i dati iniziali. Le API sotto `/api/studio/roadmap` richiedono la sessione owner. Le mutazioni verificano CSRF e versione, la pubblicazione richiede inoltre conferma e token di anteprima legato alla release online.
+
+Prima dell’aggiornamento conserva un backup verificato a servizio fermo. Fino alla prima release roadmap, il rollback offline con `scripts/rollback-roadmap.sql` eseguito in modalità di arresto al primo errore conserva la tabella delle bozze per la riapplicazione. Dopo una release roadmap il rollback si arresta per proteggere lo storico. Conserva la copia completa dello schema 7 prima di ripristinare il backup 6 in un volume separato.
+
+L’export CLI vuoto serve per verificare i template. Per provare il ciclo completo in simulazione usa `--local`, salva da Studio, visualizza l’anteprima e conferma solo in simulazione. Verifica `/local/site/` e `/local/export.zip`. Il limite rimane 80 MiB non compressi.

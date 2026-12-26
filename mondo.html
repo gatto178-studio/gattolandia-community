@@ -12,13 +12,14 @@
   <meta property="og:title" content="Il mondo · Gattolandia">
   <meta property="og:description" content="L’isola di Gattolandia, il Survival in preparazione e la visione per il mondo.">
   <meta property="og:url" content="https://gattolandia.gattogamer178.it/mondo.html">
-  <meta property="og:image" content="https://gattolandia.gattogamer178.it/assets/hero.webp">
-  <meta property="og:image:alt" content="Illustrazione concettuale dell’isola di Gattolandia">
+  <meta property="og:image" content="https://gattolandia.gattogamer178.it/assets/viaggio/neve.webp">
+  <meta property="og:image:alt" content="Montagne innevate">
   <link rel="icon" href="assets/gattolandia-icon-32.png" type="image/png" sizes="32x32">
   <link rel="icon" href="assets/gattolandia-icon-16.png" type="image/png" sizes="16x16">
   <link rel="stylesheet" href="assets/css/site.css">
   <script src="assets/js/site.js" defer></script>
   <script src="assets/js/atlante.js" defer></script>
+  <script src="assets/js/carta.js" defer></script>
 </head>
 <body>
   <a class="skip" href="#contenuto">Vai al contenuto</a>
@@ -28,43 +29,59 @@
         <img class="nav-symbol" src="assets/gattolandia-simbolo.webp" alt="" width="111" height="112">
         <img class="nav-wordmark" src="assets/wordmark.webp" alt="Gattolandia · Home" width="2172" height="724">
       </a>
-      <button class="menu-toggle" type="button" aria-controls="menu" aria-expanded="false" hidden>Menu <span class="menu-icon" aria-hidden="true"></span></button>
+      <button class="motion" type="button" aria-pressed="false" aria-label="Riduci animazioni" hidden><span aria-hidden="true">Ⅱ</span><span class="motion-label">Riduci animazioni</span></button>
+      <button class="menu-toggle" aria-label="Menu" type="button" aria-controls="menu" aria-expanded="false" hidden>Menu <span class="menu-icon" aria-hidden="true"></span></button>
       <nav class="site-nav" id="menu" aria-label="Navigazione principale">
         <a href="mondo.html" aria-current="page">Il mondo</a>
         <a href="roadmap.html">Roadmap</a>
-        <a href="segui.html">Aggiornamenti</a>
-        <a href="collabora.html" class="nav-cta">Collabora</a>
+        <a href="diario.html">Diario e novità</a>
+        <a href="galleria.html">Galleria</a>
+        <a href="collabora.html">Collabora</a>
         <a href="chi-siamo.html">Chi siamo</a>
-        <a class="nav-secondary" href="galleria.html">Galleria</a>
       </nav>
     </div>
   </header>
   <main id="contenuto" tabindex="-1">
-    <header class="page-intro">
-      <svg class="topography" viewBox="0 0 1200 670" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-  <g class="contours">
-    <path d="M-145 128C-52 214 139 208 191 123S313 24 372 42 478 12 494-78"/>
-    <path d="M-141 149C-47 235 151 225 210 137S310 47 375 59 498 25 506-75"/>
-    <path d="M-137 170C-40 256 169 245 231 150S328 68 381 76 510 42 518-70"/>
-    <path d="M-133 191C-30 279 186 261 253 161S331 90 388 94 524 53 531-61"/>
-    <path d="M-129 215C-15 306 212 279 269 174S338 112 396 112 542 64 547-54"/>
-    <path d="M-125 239C-7 327 228 300 288 187S346 130 405 131 560 78 563-49"/>
-    <path d="M-140 424C-23 384 36 411 74 478S182 585 259 541 367 453 423 484 450 574 503 604 608 556 645 612 633 702 605 735"/>
-    <path d="M-140 444C-19 402 22 433 58 492S177 611 267 560 366 477 409 499 432 585 491 621 599 578 628 625 610 708 581 733"/>
-    <path d="M-139 465C-28 422 9 446 46 505S171 638 275 580 363 495 394 514 423 609 478 642 596 601 610 640 586 709 556 731"/>
-    <path d="M-137 486C-26 441-4 463 33 522S171 663 283 600 355 520 380 528 402 623 465 661 577 619 594 653 559 711 533 730"/>
-    <path d="M931-38C926 74 1056 61 1089 137S1033 238 1061 299 1172 338 1203 405 1171 492 1103 503 1003 585 1031 685"/>
-    <path d="M951-36C949 59 1072 49 1107 132S1051 234 1080 290 1186 318 1220 395 1191 502 1113 521 1022 593 1050 685"/>
-    <path d="M970-35C970 44 1085 35 1125 127S1069 226 1099 282 1209 314 1238 385 1203 520 1124 538 1041 597 1068 683"/>
-    <path d="M990-34C991 30 1105 29 1144 122S1086 223 1119 275 1229 308 1256 380 1218 533 1135 556 1060 602 1087 681"/>
-  </g>
-</svg>
-      <div class="shell">
-        <p class="eyebrow">La Terra di Gattolandia</p>
-        <h1>Il mondo</h1>
-        <p class="lead">Gattolandia è un progetto Minecraft Survival in italiano. Immagina un’isola da esplorare e abitare, dove puoi costruire con gli altri o seguire la tua strada, senza roleplay obbligatorio.</p>
+    <header class="panorama">
+      <img src="assets/viaggio/neve.webp" srcset="assets/viaggio/neve-m.webp 900w, assets/viaggio/neve.webp 1920w" sizes="100vw" alt="" fetchpriority=high>
+      <div class="shell"><p class="kicker">Gattolandia &nbsp; / &nbsp; Il mondo</p>
+        <h1>Il mondo</h1><p>Un atlante da esplorare, dai deserti alle vette più alte.</p>
       </div>
     </header>
+    <section class="shell atlas band" id="atlante">
+      <p class="kicker">Atlante interattivo / Worldgen 0.0.9</p><h2>La Terra di Gattolandia</h2>
+      <div class="atlas-grid">
+        <aside class="places">
+          <h3>Esplora</h3>
+          <form class="lookup"><label>Cerca un luogo o coordinate<input type="search" list="luoghi" required maxlength="70" placeholder="Irberg o X 0 Z 0"></label>
+          <datalist id="luoghi"></datalist><button aria-label="Cerca">→</button></form>
+          <p class="map-error" role="status"></p>
+          <details open><summary>Scegli un continente</summary><div><button data-view="50,50,1" data-info="320.000 × 280.000 blocchi · 56 biomi vanilla dell’Overworld." aria-pressed="true">Mondo intero</button>
+<button data-view="54,42,10" data-info="Due laghi disegnano gli occhi dell’isola. Irberg si trova a X 0, Z 0." aria-pressed="false">Gattolandia</button>
+<button data-view="55,32,3" data-info="Dalle coste del Mediterraneo alle terre artiche." aria-pressed="false">Urvopa</button>
+<button data-view="56,55,2.4" data-info="Il Nilo attraversa il deserto fino al Mediterraneo." aria-pressed="false">Africa</button>
+<button data-view="78,37,2" data-info="Dalle pianure del nord agli arcipelaghi orientali." aria-pressed="false">Asia</button>
+<button data-view="23,35,2.4" data-info="Dall’Alaska al sottile istmo dell’America centrale." aria-pressed="false">America del Nord</button>
+<button data-view="34,63,2.6" data-info="La catena delle Ande segue la costa del Pacifico." aria-pressed="false">America del Sud</button>
+<button data-view="88,65,3" data-info="Australia e isole del Pacifico meridionale." aria-pressed="false">Oceania</button>
+<button data-view="45,10,2" data-info="Le terre e i mari più settentrionali della carta." aria-pressed="false">Artico</button>
+<button data-view="50,94,2" data-info="Il continente di ghiaccio al margine sud della carta." aria-pressed="false">Antartide</button>
+</div></details>
+        </aside>
+        <div class="chart">
+          <div class="viewport" tabindex="0" role="group" aria-label="Carta del mondo. Frecce per spostarti, più e meno per lo zoom, Home per ripristinare.">
+            <img class="base-map" loading="lazy" src="assets/carta/mondo.webp" width="1600" height="1400" alt="Carta fisica mondiale di Gattolandia">
+            <div class="tiles" aria-hidden="true"></div>
+            <span class="spawn" hidden>Irberg</span><span class="target-pin" hidden></span>
+          </div>
+          <div class="zoom"><button aria-label="Ingrandisci">+</button><button aria-label="Riduci">−</button><button aria-label="Mondo intero, ripristina">⌂</button></div>
+          <output class="coords" aria-live="off">X 0 · Z 0</output>
+          <button class="islet" type="button"><span>Irberg / Spawn</span><img src="assets/carta/isola.webp" width="310" height="330" loading="lazy" alt="">Vedi Gattolandia ↗</button>
+        </div>
+      </div>
+      <p class="geo" aria-live="polite">Mondo intero · 320.000 × 280.000 blocchi. Irberg si trova a X 0, Z 0.</p>
+      <p class="map-note">Trascina per esplorare e avvicina due dita per ridurre lo zoom. La carta HD di 12.800 × 11.200 pixel rappresenta il rilievo da dati campionati. Il dettaglio dell’isola è più fitto. <a href="galleria.html">Galleria dei paesaggi →</a></p>
+    </section><section class="shell band"><p class="kicker">Da visitare</p><h2>Paesaggi del mondo</h2><div class="landscapes"><figure><img src="assets/viaggio/oceano.webp" srcset="assets/viaggio/oceano-m.webp 900w, assets/viaggio/oceano.webp 1920w" sizes="(max-width: 700px) 100vw, 48vw" alt="Oceani" loading=lazy><figcaption>Oceani</figcaption></figure><figure><img src="assets/viaggio/cratere.webp" srcset="assets/viaggio/cratere-m.webp 900w, assets/viaggio/cratere.webp 1920w" sizes="(max-width: 700px) 100vw, 48vw" alt="Vulcani" loading=lazy><figcaption>Vulcani</figcaption></figure><figure><img src="assets/viaggio/ciliegi.webp" srcset="assets/viaggio/ciliegi-m.webp 900w, assets/viaggio/ciliegi.webp 1920w" sizes="(max-width: 700px) 100vw, 48vw" alt="Foreste" loading=lazy><figcaption>Foreste</figcaption></figure></div></section>
     <div class="shell page-body">
       <section class="chapter-world world-story" aria-labelledby="isola">
         <div class="prose">
@@ -110,7 +127,7 @@
   <footer class="site-footer">
     <div class="shell">
       <div class="footer-main">
-        <p class="footer-title">Costruiamolo insieme</p>
+        <a class="footer-title" href="index.html"><img src="assets/wordmark.webp" width="2172" height="724" loading="lazy" alt="Gattolandia"></a>
         <nav aria-label="Collegamenti nel footer">
           <a href="chi-siamo.html">Chi siamo</a>
           <a href="diario.html">Diario</a>

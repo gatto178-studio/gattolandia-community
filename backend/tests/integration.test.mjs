@@ -40,7 +40,7 @@ test("Diario e Aggiornamenti usano il catalogo pubblicato ordinato, senza duplic
   const empty = await render([]);
   assert.match(empty["diario.html"], /Non ci sono ancora articoli pubblicati/);
   assert.doesNotMatch(empty["diario.html"], /diary-feature|diary-archive/);
-  assert.match(empty["segui.html"], /data-latest-update[\s\S]*Prossima verifica/);
+  assert.match(empty["segui.html"], /data-latest-update[\s\S]*Qualificazione/);
   assert.match(empty["segui.html"], new RegExp(followBlock.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   assert.ok(empty["assets/css/site.css"]);
 
@@ -130,15 +130,10 @@ test("Home, Mondo, Roadmap e Collabora distinguono prove, Diario, avvisi e candi
   const proofImage = proof.doc.sections.find((section) => section.type === "image");
   const proofPath = `assets/diario/${proofImage.id}.webp`;
   assert.ok(one.members[proofPath], "lo screenshot del catalogo viene incluso nello snapshot");
-  assert.match(home, new RegExp(`<a[^>]*href="diario/${targetSlug}\\.html"[^>]*>Guarda la prima prova in gioco</a>`));
-  assert.match(home, new RegExp(`src="${proofPath}"`));
-  assert.equal((home.match(/Prova in gioco · mondo di test/g) || []).length, 1);
-  assert.match(home, /<p[^>]*data-home-featured-latest[^>]*>È anche l’ultimo articolo pubblicato\./);
-  assert.doesNotMatch(home, /data-home-latest/,
-    "slot e ultimo articolo coincidono: non vengono mostrate due schede uguali");
-  assert.match(home, /class="eyebrow">Focus attuale/);
-  assert.match(home, new RegExp(`data-focus-article[^>]*href="diario/${targetSlug}\\.html"`));
-  assert.match(roadmap, new RegExp(`data-focus-article[^>]*href="diario/${targetSlug}\\.html"`));
+  assert.doesNotMatch(home + roadmap, /prima-prova-foce-orientale|data-home-game-proof|data-focus-article/);
+  assert.match(html(one, "diario.html"), /prima-prova-foce-orientale/);
+  assert.equal((roadmap.match(/<details class="phase /g) || []).length, 9);
+  assert.match(home, /Qualificazione/);
   assert.doesNotMatch(roadmap, /datetime="2026-12-15"/,
     "il testo aggiornato non eredita una data non verificata");
   assert.match(mondo, /Concept · Dalla costa alla foce orientale/);
@@ -158,15 +153,14 @@ test("Home, Mondo, Roadmap e Collabora distinguono prove, Diario, avvisi e candi
   const distinct = await render([olderSlot, newer]);
   const distinctHome = html(distinct, "index.html");
   assert.match(distinctHome, /Evidenza scelta in Studio/);
-  assert.match(distinctHome, /Ultimo articolo pubblicato/);
-  assert.match(distinctHome, new RegExp(`<h3><a href="diario/${targetSlug}\\.html">La prima prova in gioco</a></h3>`));
+  assert.doesNotMatch(distinctHome, /prima-prova-foce-orientale|data-home-latest/);
   assert.match(html(distinct, "segui.html"), /<h3>La prima prova in gioco<\/h3>/,
     "Aggiornamenti segue l’ordine del catalogo e ignora la selezione dello slot Home");
 
   const noArticleImage = makeArticle({ title: "La prima prova in gioco", slug: targetSlug, date: 300, image: false });
   const textOnly = await render([noArticleImage]);
   const textOnlyHome = html(textOnly, "index.html");
-  assert.match(textOnlyHome, new RegExp(`data-home-game-proof[^>]*>[\\s\\S]*href="diario/${targetSlug}\\.html"`));
+  assert.doesNotMatch(textOnlyHome, /prima-prova-foce-orientale/);
   assert.doesNotMatch(textOnlyHome, /home-game-proof-figure|data-home-game-proof-media/,
     "senza immagine approvata resta solo il link testuale, senza riquadro vuoto");
 
@@ -312,7 +306,7 @@ test("migrazione v3 mantiene rilasci e riferimenti", async () => {
   legacy.close();
   const db = await openDatabase(file, true);
   try {
-    assert.equal((await db.get("PRAGMA user_version")).user_version, 6);
+    assert.equal((await db.get("PRAGMA user_version")).user_version, 7);
     assert.deepEqual(await db.get("SELECT article,kind,version,gallery,workflow_run_id FROM releases WHERE id='existing'"),
       { article: "article", kind: "article", version: 7, gallery: "[]", workflow_run_id: 123 });
     assert.deepEqual(await db.all("PRAGMA foreign_key_check"), []);
@@ -333,7 +327,7 @@ test("migrazione v4 aggiunge categorie senza alterare bozze, revisioni o release
   legacy.close();
   const db = await openDatabase(file, true);
   try {
-    assert.equal((await db.get("PRAGMA user_version")).user_version, 6);
+    assert.equal((await db.get("PRAGMA user_version")).user_version, 7);
     assert.deepEqual(await db.get("SELECT version,doc,updated FROM drafts WHERE id='kept'"),
       { version: 3, doc: '{"title":"Bozza conservata"}', updated: 123 });
     assert.equal((await db.all("SELECT version FROM versions WHERE id='kept'")).length, 1);
@@ -362,7 +356,7 @@ test("migrazione schema 5 conserva release e inizializza il fondatore nello Stud
   legacy.close();
   const service = await start(localConfig({ data, tick: 10000 }));
   try {
-    assert.equal((await service.db.get("PRAGMA user_version")).user_version, 6);
+    assert.equal((await service.db.get("PRAGMA user_version")).user_version, 7);
     assert.deepEqual(await service.db.get("SELECT article,kind,version,gallery,people FROM releases WHERE id='legacy-online'"),
       { article: "kept", kind: "article", version: 2, gallery: "[]", people: null });
     assert.equal((await service.db.get("SELECT COUNT(*) AS n FROM versions WHERE id='kept'")).n, 1);
@@ -873,7 +867,7 @@ test("cestini Studio e archivio owner usano stato/versione correnti senza invii"
     assert.equal((await owner("/api/studio/announcements/" + sentId + "/archive", {
       method: "POST", data: { version: 202, confirm: true },
     })).status, 409, "la seconda conferma non modifica un annuncio già archiviato");
-    assert.equal((await service.db.get("PRAGMA user_version")).user_version, 6);
+    assert.equal((await service.db.get("PRAGMA user_version")).user_version, 7);
     assert.equal((await service.db.get("SELECT COUNT(*) AS n FROM releases")).n, releasesBefore.n);
   } finally { await service.stop(); }
 });
@@ -1052,7 +1046,7 @@ test("NAS locale e snapshot statici", async (t) => {
     assert.match(article, /class="story-image custom center measure-pct65"[\s\S]*Prima immagine interna[\s\S]*Paragrafo fra le immagini[\s\S]*class="story-image custom right measure-px480"[\s\S]*Seconda immagine interna/);
     assert.match(article, /class="story-image medium center"/);
     assert.match(render("assets/diario/misure.css"), /width: 65%;[\s\S]*width: 480px;/);
-    assert.match(render("index.html"), /data-weekly[\s\S]*Focus attuale[\s\S]*Prossima verifica/);
+    assert.match(render("index.html"), /data-home-map[\s\S]*Geografia[\s\S]*Qualificazione/);
     assert.doesNotMatch(render("index.html"), /2026-12-15|Ultimo articolo:/,
       "il focus della Roadmap non mostra una data superata o il link generico all’ultimo articolo");
     assert.match(render("diario/fixture-immaginaria.html"), /property="og:type" content="article"/);
@@ -1876,4 +1870,60 @@ test("Gateway opzionale usa intent minimi, presenza dopo READY e chiusura ordina
   assert.equal(socket.sent.at(-1).d.status, "online");
   await service.close();
   assert.equal(socket.readyState, FakeWebSocket.CLOSED);
+});
+
+test("Roadmap owner, bozza persistente, anteprima e snapshot coerente", async () => {
+  const data = await mkdtemp(join(work, "roadmap-"));
+  let service = await start(localConfig({ data, tick: 35 }));
+  const path = "/api/studio/roadmap";
+  try {
+    assert.equal((await api(service)(path)).status, 401);
+    const editor = api(service, await login(service, "editor"));
+    assert.equal((await editor(path, { method: "PUT", data: {} })).status, 403);
+    const owner = api(service, await login(service, "owner"));
+    const { items, version } = (await owner(path)).value;
+    const noCsrf = api(service, { ...await login(service, "owner"), csrf: "invalid" });
+    assert.equal((await noCsrf(path, { method:"PUT", data:{ items, version } })).status, 403);
+    assert.equal(items.length, 9);
+    assert.equal((await owner(path, { method: "PUT", data: { version, items: [] } })).status, 400);
+    items[1].title = "Qualificazione <b>test</b>";
+    items[1].tasks[0].done = true;
+    const save = () => owner(path, { method: "PUT", data: { version, items } });
+    assert.equal((await save()).status, 200);
+    assert.equal((await save()).status, 409);
+    await service.stop();
+    service = await start(localConfig({ data, tick: 35 }));
+    const again = api(service, await login(service, "owner"));
+    const draft = (await again(path)).value;
+    assert.deepEqual(draft.items, items);
+    assert.doesNotMatch((await again("/")).value.toString(), /&lt;b&gt;test/);
+    const preview = await again(path + "/preview", { method:"POST", data:{ version:draft.version } });
+    assert.match(preview.value.html, /&lt;b&gt;test/);
+    const publish = token => again(path + "/publish", { method:"POST", data:{ token, version:draft.version, confirm:true } });
+    assert.equal((await publish("invalid")).status, 409);
+    const release = await publish(preview.value.token);
+    assert.equal(release.status, 202);
+    await eventually(async () => (await service.db.get("SELECT status FROM releases WHERE id=?", release.value.id))?.status === "online", "roadmap online");
+    const files = unzipSync((await again("/local/export.zip")).value);
+    for (const name of ["index.html","roadmap.html"]) assert.match(Buffer.from(files[name]).toString(), /&lt;b&gt;test/);
+    assert.match(Buffer.from(files["roadmap.html"]).toString(), /1 \/ 4/);
+  } finally { await service.stop(); }
+});
+
+test("Schema 7: ritorno a 6 e riapplicazione senza perdere bozze o release", async () => {
+  const path = join(await mkdtemp(join(work, "rollback-")), "test.sqlite");
+  let db = await openDatabase(path, true);
+  await db.run("INSERT INTO roadmap_draft VALUES(1,2,'[]',0)");
+  await db.run("INSERT INTO releases(id,kind,version,status,phase,catalog,digest,created,updated,next) VALUES('before','people',1,'online','done','[]','sample',1,1,1)");
+  await db.close();
+  const raw = new DatabaseSync(path);
+  raw.exec(await readFile(new URL("../scripts/rollback-roadmap.sql", import.meta.url), "utf8"));
+  assert.equal(raw.prepare("PRAGMA user_version").get().user_version, 6);
+  raw.close();
+  db = await openDatabase(path, true);
+  try {
+    assert.equal((await db.get("SELECT version FROM roadmap_draft")).version, 2);
+    assert.equal((await db.get("SELECT digest FROM releases WHERE id='before'")).digest, "sample");
+    assert.equal((await db.get("PRAGMA integrity_check")).integrity_check, "ok");
+  } finally { await db.close(); }
 });
