@@ -13,7 +13,7 @@ Progetto community indipendente, in sviluppo. La prima tappa è un’alpha Survi
 
 La Terra di Gattolandia è pensata come un mondo di isole, regioni, fiumi, laghi e mari. Al centro dell’identità del progetto c’è **l’isola di Gattolandia**: il profilo di una testa di gatto, due laghi come occhi, un rilievo come naso e un fiume continuo fra due foci. I riferimenti principali restano riconoscibili; coste e terreno devono sembrare naturali, con biomi ispirati all’Italia anziché disegnati al blocco.
 
-- **Survival prima di tutto.** Si parte vicino all’esperienza vanilla, senza roleplay obbligatorio. La community potrà dare forma agli insediamenti, ai collegamenti e alle infrastrutture.
+- **Survival prima di tutto.** Si parte vicino all’esperienza vanilla, con libertà di esplorare, costruire e giocare in Survival. La community potrà dare forma agli insediamenti, ai collegamenti e alle infrastrutture.
 - **Una Terra da attraversare.** Il perimetro di progetto è **320.000 × 280.000 blocchi**: una scelta di scala, non una mappa già generata o disponibile.
 - **Java e Bedrock insieme.** Il traguardo è il cross-play senza mod obbligatorie sul client, usando plugin e datapack sul server. L’accesso e la compatibilità vanno verificati prima di ogni apertura; nessuna promessa indiscriminata per dispositivi o console. I pacchetti risorse previsti non richiedono l’installazione di un modpack.
 - **Rotte, stati ed economia.** La visione comprende trasporti su terra, acqua e aria, una mappa web 2D leggera e gli **Urvi** come valuta di gioco comune. Stati e valute locali, patenti per grandi mezzi e controllo del traffico (ATC) sono funzionalità future, non attive.
