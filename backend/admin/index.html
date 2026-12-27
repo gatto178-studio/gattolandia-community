@@ -20,6 +20,7 @@
       <a href="#galleria" data-studio-link="galleria">Galleria</a>
       <a href="#annunci" data-studio-link="annunci" id="announcements-open" hidden>Annunci</a>
       <a href="#roadmap" data-studio-link="roadmap" id="roadmap-open" hidden>Roadmap</a>
+      <a href="#applications" data-studio-link="applications" id="applications-open" hidden>Candidature</a>
       <a href="#persone" data-studio-link="persone" id="people-open" hidden>Persone</a>
     </nav>
     <div class="studio-controls studio-account">
@@ -163,6 +164,18 @@
     <div id="road-review" hidden>
       <iframe title="Anteprima roadmap" sandbox="allow-same-origin"></iframe>
       <button id="road-publish" class="button primary">Pubblica roadmap</button>
+    </div>
+  </section>
+  <section class="studio-section" id="section-applications" data-studio-section="applications" aria-labelledby="applications-title" hidden>
+    <div class="section-heading"><h1 id="applications-title" tabindex="-1">Candidature</h1><button class="button primary" id="applications-save" type="button">Salva impostazioni</button></div>
+    <p>Controllo immediato del modulo pubblico. La modifica non pubblica uno snapshot e non abilita integrazioni Discord non configurate.</p>
+    <p id="applications-status" role="status" aria-live="polite"></p>
+    <div class="application-settings">
+      <label class="application-switch"><input id="applications-enabled" type="checkbox" role="switch"><span>Apri le candidature</span></label>
+      <p id="applications-effective"></p>
+      <label>Messaggio pubblico<textarea id="applications-message" rows="3" maxlength="180" required></textarea></label>
+      <p id="applications-updated"></p>
+      <p>Salva lo stato effettivo e il messaggio. Il server rifiuta challenge e invii mentre la raccolta è chiusa.</p>
     </div>
   </section>
   <section class="studio-section" id="section-persone" data-studio-section="persone" aria-labelledby="people-title" hidden>

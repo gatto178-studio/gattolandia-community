@@ -6,7 +6,7 @@ from uuid import uuid4
 from urllib.parse import urlparse
 
 from playwright.sync_api import expect, sync_playwright
-from camera_ui import check_nile
+from camera_ui import check_nile, check_static_palette
 
 BASE = os.environ.get("GATTO_TEST_BASE", "http://127.0.0.1:28780")
 STATIC = os.environ.get("GATTO_TEST_STATIC", "http://127.0.0.1:8800")
@@ -58,11 +58,46 @@ def public_ui(browser):
                                       is_mobile=touch, reduced_motion="no-preference")
         page = context.new_page()
         check_connections(page, errors)
+        application_challenges = []
+        page.on("request", lambda request: application_challenges.append(request.url)
+                if "/api/forms/application" in request.url else None)
         for path in PAGES:
             response = page.goto(BASE + PREFIX + path, wait_until="load")
             assert response.status == 200
             if path == "segui.html": page.wait_for_url("**/diario.html#ultimo")
             fit(page)
+            if path == "" and width == 1440:
+                action = page.locator(".actions a").first
+                action.hover()
+                page.wait_for_timeout(420)
+                assert action.evaluate("e => getComputedStyle(e).transform !== 'none'")
+                page.keyboard.press("Tab")
+                action.focus()
+                assert action.evaluate("e => getComputedStyle(e).outlineStyle") == "solid"
+            if path == "" and touch:
+                action = page.locator(".actions a").first
+                action.dispatch_event("mouseover")
+                assert action.evaluate("e => getComputedStyle(e).transform") == "none"
+            if path == "galleria.html" and width == 1440:
+                card = page.locator(".mosaic figure").first
+                card.hover()
+                page.wait_for_timeout(220)
+                assert card.evaluate("e => getComputedStyle(e).transform !== 'none'")
+            if path == "galleria.html" and touch:
+                card = page.locator(".mosaic figure").first
+                expect(card).to_have_class(re.compile(r"\barrived\b"))
+                page.wait_for_timeout(400)
+                card.dispatch_event("mouseover")
+                assert card.evaluate("e => getComputedStyle(e).transform") == "none"
+            if path == "collabora.html":
+                expect(page.locator("#candidatura")).to_be_visible()
+                expect(page.locator(".steps li")).to_have_count(4)
+                assert page.locator('[data-form="application"] fieldset').evaluate("e => e.disabled")
+                assert page.locator('[data-form="application"] fieldset :disabled').count() > 0
+                expect(page.locator('[data-form="application"] .form-status')).to_contain_text("Le candidature apriranno il 7 gennaio 2027.")
+                assert not application_challenges, application_challenges
+                if width in (360, 1440):
+                    page.locator(".apply-layout").screenshot(path=ARTIFACTS / ("collabora-closed-mobile.png" if width == 360 else "collabora-closed-desktop.png"))
             expect(page.locator(".brand .nav-symbol + .nav-wordmark")).to_have_count(1)
             for icon in page.locator('link[rel="icon"]').evaluate_all("(nodes) => nodes.map(n => n.href)"):
                 assert page.request.get(icon).ok
@@ -132,6 +167,14 @@ def public_ui(browser):
     assert page.locator("#nilo.running").count() == 0
     assert page.locator(".frames img").count() == 1
     context.close()
+
+    no_observer = browser.new_page(java_script_enabled=True, viewport={"width":360,"height":800})
+    no_observer.add_init_script("window.IntersectionObserver = undefined")
+    no_observer.goto(BASE + PREFIX + "roadmap.html")
+    assert no_observer.locator("html").get_attribute("data-reveal-ready") is None
+    expect(no_observer.locator(".phase").first).to_be_visible()
+    assert no_observer.locator(".phase").first.evaluate("e => getComputedStyle(e).opacity") == "1"
+    no_observer.close()
 
     context = browser.new_context(viewport={"width": 360, "height": 800}, java_script_enabled=False)
     page = context.new_page()
@@ -226,6 +269,18 @@ def studio_ui(browser):
 
     page.get_by_role("button", name="Entra come owner").click()
     expect(page.locator("#identity")).to_contain_text("Owner")
+    page.locator("#applications-open").click()
+    expect(page.locator("#applications-enabled")).not_to_be_checked()
+    expect(page.locator("#applications-message")).to_have_value("Le candidature apriranno il 7 gennaio 2027.")
+    page.locator("#applications-enabled").check()
+    expect(page.locator("#applications-message")).to_have_value("Le candidature sono aperte.")
+    page.locator("#applications-save").click()
+    page.locator("#action-accept").click()
+    expect(page.locator("#applications-status")).to_contain_text("versione")
+    assert page.evaluate("fetch('/api/public/availability').then(r=>r.json()).then(data=>data.application)")
+    page.reload()
+    expect(page.locator("#applications-enabled")).to_be_checked()
+    shot(page, "studio-candidature-desktop")
     page.locator("#roadmap-open").click()
     for done in (True, False):
         page.locator("#road-list li").nth(1).locator("button").first.click()
@@ -235,8 +290,25 @@ def studio_ui(browser):
         page.locator("#road-save").click()
         expect(page.locator("#road-status")).to_contain_text("Bozza salvata")
         page.reload()
+    page.locator("#road-list li").nth(1).get_by_role("button").first.click()
+    page.locator(".road-cover-upload input").set_input_files(ROOT / "assets" / "hero-small.webp")
+    expect(page.locator("#road-status")).to_contain_text("Immagine pronta nella bozza", timeout=10000)
+    expect(page.locator("#road-editor .road-cover-preview")).to_be_visible()
+    page.wait_for_function("document.querySelector('#road-editor .road-cover-preview').naturalWidth > 0")
+    page.locator("#road-editor").get_by_label("Testo alternativo").fill("Copertina di prova della qualificazione")
+    page.locator("#road-editor").get_by_label("Posizione orizzontale").evaluate("e => { e.value='38'; e.dispatchEvent(new Event('input',{bubbles:true})); }")
+    page.locator("#road-save").click()
+    expect(page.locator("#road-status")).to_contain_text("Bozza salvata")
+    page.reload()
+    page.locator("#road-list li").nth(1).get_by_role("button").first.click()
+    expect(page.locator("#road-editor").get_by_label("Testo alternativo")).to_have_value("Copertina di prova della qualificazione")
+    assert page.locator("#road-cover-title").is_visible()
+    shot(page, "studio-roadmap-copertina", True)
     page.locator("#road-preview").click()
     expect(page.frame_locator("#road-review iframe").locator(".phase")).to_have_count(9)
+    preview_covers = page.frame_locator("#road-review iframe").locator("img[alt='Copertina di prova della qualificazione']")
+    expect(preview_covers).to_have_count(2)
+    assert preview_covers.evaluate_all("async imgs => { await Promise.all(imgs.map(img => { img.loading='eager'; return img.decode(); })); return imgs.every(img => img.naturalWidth > 0 && img.dataset.cropX === '38'); }")
     page.get_by_role("button", name="Accessi Studio").click()
     access = page.get_by_role("dialog", name="Accessi Studio")
     access.get_by_label("ID Discord").fill("100000000000000006")
@@ -266,12 +338,26 @@ def studio_ui(browser):
     page.get_by_role("button", name="Conferma pubblicazione").click()
     expect(page.get_by_role("dialog")).to_be_hidden()
     expect(page.locator("#draft-list").get_by_role("button", name="Fixture UI · La valle immaginaria", exact=False).first).to_contain_text("Online", timeout=12000)
+    article_slug = page.locator("#slug").input_value()
+    assert page.goto(BASE + "/local/site/diario/" + article_slug + ".html").status == 200
+    check_static_palette(page)
+    fit(page)
+    assert page.goto(BASE + "/admin/#diario").status == 200
+    expect(page.locator("#identity")).to_contain_text("Owner")
 
     for width in (768, 360):
         page.set_viewport_size({"width": width, "height": 850})
         fit(page)
+        if width == 360:
+            page.locator("#applications-open").click()
+            fit(page)
+            assert page.evaluate("document.documentElement.scrollWidth === document.documentElement.clientWidth")
+            shot(page, "studio-candidature-mobile")
+            page.locator('[data-studio-link="diario"]').click()
+        expect(page.locator("#section-diario")).to_be_visible()
         if not page.locator("#editor").is_visible():
-            page.locator('[data-pane="editor"]').click()
+            pane = page.locator('[data-pane="editor"]')
+            if pane.is_visible(): pane.click()
         expect(page.get_by_role("heading", name="Scrivi", exact=True)).to_be_visible()
     page.set_viewport_size({"width": 360, "height": 850})
     page.goto(BASE + PREFIX + "collabora.html")
@@ -298,6 +384,15 @@ def studio_ui(browser):
     suggestion.get_by_label("Testo", exact=True).fill("Invio fittizio per verificare il flusso dei suggerimenti.")
     suggestion.get_by_role("button", name="Invia suggerimento").click()
     expect(suggestion.get_by_role("status")).to_contain_text("Richiesta di prova ricevuta", timeout=15000)
+    page.goto(BASE + "/admin/#applications")
+    expect(page.locator("#applications-enabled")).to_be_checked()
+    page.locator("#applications-enabled").uncheck()
+    expect(page.locator("#applications-message")).to_have_value("Le candidature apriranno il 7 gennaio 2027.")
+    page.locator("#applications-save").click()
+    page.locator("#action-accept").click()
+    expect(page.locator("#applications-enabled")).not_to_be_checked()
+    expect(page.locator("#applications-status")).to_contain_text("versione")
+    assert not page.evaluate("fetch('/api/public/availability').then(r=>r.json()).then(data=>data.application)")
     assert not errors, errors
     context.close()
     print("Studio con autosave, copertina, anteprima in sandbox, composizione mobile, conferma owner e moduli simulati")

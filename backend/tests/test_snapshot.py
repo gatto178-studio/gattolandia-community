@@ -32,16 +32,19 @@ class SnapshotVerifier(unittest.TestCase):
                 extract(original + b"alterato", digest, Path(area) / "bad-hash")
             self.assertFalse((Path(area) / "bad-hash").exists())
 
-    def test_gallery_diary_and_people_media_accept_only_uuid_webp_alongside_old_snapshot(self):
+    def test_generated_media_accept_only_uuid_webp_alongside_old_snapshot(self):
         with TemporaryDirectory(dir=self.data) as area:
             source = (self.data / "snapshot-fixture.zip").read_bytes()
             valid = [
                 "assets/galleria/034d1d63-7c0f-47b3-9155-4099afb61d3a.webp",
                 "assets/diario/134d1d63-7c0f-47b3-9155-4099afb61d3a.webp",
                 "assets/persone/234d1d63-7c0f-47b3-9155-4099afb61d3a.webp",
+                "assets/roadmap/334d1d63-7c0f-47b3-9155-4099afb61d3a.webp",
             ]
             invalid = ["assets/galleria/upload.html", "assets/galleria/../../config.yml", "assets/diario/not-an-id.webp",
                        "assets/persone/upload.webp", "assets/persone/234d1d63-7c0f-47b3-9155-4099afb61d3a.png"]
+            invalid.extend(["assets/roadmap/upload.webp", "assets/roadmap/../../private.sqlite",
+                            "assets/roadmap/334d1d63-7c0f-47b3-9155-4099afb61d3a.png"])
             for name in (*valid, *invalid):
                 bundle = io.BytesIO()
                 with ZipFile(io.BytesIO(source)) as old, ZipFile(bundle, "w") as new:

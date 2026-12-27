@@ -3,7 +3,7 @@ export function mountRoadmap({ studio, identity, confirmAction }) {
   const list = get("#road-list"), editor = get("#road-editor"), review = get("#road-review");
   const save = get("#road-save"), preview = get("#road-preview"), publish = get("#road-publish");
   const status = get("#road-status");
-  let items, states, version, token, dirty, busy, selected = 0;
+  let items, states, version, token, dirty, busy, selected = 0, library;
   const element = (tag, text = "") => {
     const node = document.createElement(tag);
     node.textContent = text;
@@ -51,6 +51,109 @@ export function mountRoadmap({ studio, identity, confirmAction }) {
       parent.append(move);
     }
   }
+  function coverUrl(cover) {
+    if (!cover) return "";
+    const id = encodeURIComponent(cover.id);
+    return cover.type === "media" ? `/api/studio/roadmap/media/${id}` : `/api/studio/roadmap/assets/${id}`;
+  }
+  function coverEditor(phase) {
+    const section = element("section");
+    section.className = "road-cover-editor";
+    section.setAttribute("aria-labelledby", "road-cover-title");
+    const heading = element("h3", "Immagine di copertina");
+    heading.id = "road-cover-title";
+    section.append(heading);
+    const pickerLabel = element("label", "Immagine nella libreria");
+    const picker = element("select");
+    picker.add(new Option("Nessuna copertina", ""));
+    const assets = element("optgroup");
+    assets.label = "Immagini di Gattolandia";
+    for (const asset of library.assets) assets.append(new Option(asset.label, `asset:${asset.id}`));
+    picker.add(assets);
+    const media = element("optgroup");
+    media.label = "Media caricati in Studio";
+    for (const item of library.media) media.append(new Option(`Immagine ${item.id.slice(0, 8)}`, `media:${item.id}`));
+    picker.add(media);
+    picker.value = phase.cover ? `${phase.cover.type}:${phase.cover.id}` : "";
+    pickerLabel.append(picker);
+    const preview = element("img");
+    preview.className = "road-cover-preview";
+    preview.alt = "";
+    function syncPreview() {
+      const cover = phase.cover;
+      preview.hidden = !cover;
+      if (!cover) {
+        preview.removeAttribute("src");
+        preview.removeAttribute("data-crop-x");
+        preview.removeAttribute("data-crop-y");
+        return;
+      }
+      preview.src = coverUrl(cover);
+      preview.alt = cover.alt || "Anteprima della copertina";
+      preview.dataset.cropX = String(cover.x);
+      preview.dataset.cropY = String(cover.y);
+    }
+    picker.onchange = () => {
+      if (!picker.value) phase.cover = null;
+      else {
+        const [type, id] = picker.value.split(":");
+        const choice = (type === "asset" ? library.assets : library.media).find(item => item.id === id);
+        phase.cover = { type, id, alt: type === "asset" ? choice?.label || "" : "", x: 50, y: 50 };
+      }
+      syncPreview();
+      change();
+      render();
+    };
+    section.append(pickerLabel, preview);
+    if (phase.cover) {
+      section.append(input("Testo alternativo", phase.cover, "alt", 180));
+      for (const [key, name] of [["x", "Posizione orizzontale"], ["y", "Posizione verticale"]]) {
+        const label = element("label", `${name} · ${phase.cover[key]}%`);
+        const range = element("input");
+        range.type = "range";
+        range.min = "0";
+        range.max = "100";
+        range.step = "1";
+        range.value = String(phase.cover[key]);
+        range.setAttribute("aria-label", name);
+        range.oninput = () => {
+          phase.cover[key] = Number(range.value);
+          label.firstChild.textContent = `${name} · ${range.value}%`;
+          syncPreview();
+          change();
+        };
+        label.append(range);
+        section.append(label);
+      }
+      section.append(button("Rimuovi copertina", () => {
+        phase.cover = null;
+        change();
+        render();
+      }));
+    }
+    const uploadLabel = element("label", "Carica o sostituisci con un’immagine");
+    uploadLabel.className = "road-cover-upload";
+    const upload = element("input");
+    upload.type = "file";
+    upload.accept = "image/jpeg,image/png,image/webp";
+    upload.onchange = () => {
+      const file = upload.files?.[0];
+      if (!file) return;
+      run(async () => {
+        const result = await studio("/roadmap/media", { method: "POST", file });
+        const item = { type: "media", id: result.id, width: result.width, height: result.height, created: Date.now() };
+        library.media.unshift(item);
+        phase.cover = { type: "media", id: item.id, alt: "", x: 50, y: 50 };
+        change();
+        render();
+        status.textContent = "Immagine pronta nella bozza. Salva la roadmap per conservarla.";
+      });
+    };
+    uploadLabel.append(upload);
+    section.append(uploadLabel);
+    syncPreview();
+    return section;
+  }
   function render() {
     list.replaceChildren();
     items.forEach((phase, index) => {
@@ -72,7 +175,7 @@ export function mountRoadmap({ studio, identity, confirmAction }) {
     progress();
     editor.replaceChildren(element("h2", "Fase " + (selected + 1)),
       input("Titolo pubblico", phase, "title", 90), input("Stato della fase", phase, "state", 0, "select"),
-      input("Descrizione", phase, "description", 700, "textarea"), count);
+      input("Descrizione", phase, "description", 700, "textarea"), coverEditor(phase), count);
     tasks.forEach((task, index) => {
       const row = element("div");
       row.className = "road-task";
@@ -154,7 +257,9 @@ export function mountRoadmap({ studio, identity, confirmAction }) {
   });
   return {
     onEnter: () => run(async () => {
-      ({ items, states, version } = await studio("/roadmap"));
+      const [roadmap, images] = await Promise.all([studio("/roadmap"), studio("/roadmap/library")]);
+      ({ items, states, version } = roadmap);
+      library = images;
       selected = 0;
       dirty = false;
       review.hidden = true;

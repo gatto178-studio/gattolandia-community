@@ -3,8 +3,10 @@ import { readFile } from "node:fs/promises";
 import { openDatabase } from "../src/db.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
 import { unzipSync, zipSync } from "fflate";
@@ -306,7 +308,7 @@ test("migrazione v3 mantiene rilasci e riferimenti", async () => {
   legacy.close();
   const db = await openDatabase(file, true);
   try {
-    assert.equal((await db.get("PRAGMA user_version")).user_version, 7);
+    assert.equal((await db.get("PRAGMA user_version")).user_version, 8);
     assert.deepEqual(await db.get("SELECT article,kind,version,gallery,workflow_run_id FROM releases WHERE id='existing'"),
       { article: "article", kind: "article", version: 7, gallery: "[]", workflow_run_id: 123 });
     assert.deepEqual(await db.all("PRAGMA foreign_key_check"), []);
@@ -327,7 +329,7 @@ test("migrazione v4 aggiunge categorie senza alterare bozze, revisioni o release
   legacy.close();
   const db = await openDatabase(file, true);
   try {
-    assert.equal((await db.get("PRAGMA user_version")).user_version, 7);
+    assert.equal((await db.get("PRAGMA user_version")).user_version, 8);
     assert.deepEqual(await db.get("SELECT version,doc,updated FROM drafts WHERE id='kept'"),
       { version: 3, doc: '{"title":"Bozza conservata"}', updated: 123 });
     assert.equal((await db.all("SELECT version FROM versions WHERE id='kept'")).length, 1);
@@ -356,7 +358,7 @@ test("migrazione schema 5 conserva release e inizializza il fondatore nello Stud
   legacy.close();
   const service = await start(localConfig({ data, tick: 10000 }));
   try {
-    assert.equal((await service.db.get("PRAGMA user_version")).user_version, 7);
+    assert.equal((await service.db.get("PRAGMA user_version")).user_version, 8);
     assert.deepEqual(await service.db.get("SELECT article,kind,version,gallery,people FROM releases WHERE id='legacy-online'"),
       { article: "kept", kind: "article", version: 2, gallery: "[]", people: null });
     assert.equal((await service.db.get("SELECT COUNT(*) AS n FROM versions WHERE id='kept'")).n, 1);
@@ -416,6 +418,8 @@ test("Studio Persone è owner-only, pubblica con conferma e sopravvive ai rilasc
     const uploaded = await owner("/api/studio/people/media", { method: "POST", body: png,
       headers: { "Content-Type": "application/octet-stream" } });
     assert.equal(uploaded.status, 201);
+    assert.equal((await owner("/api/studio/people/media", { method:"POST", body:Buffer.from("file non immagine"),
+      headers:{ "Content-Type":"application/octet-stream" } })).status, 400);
     const privateMedia = await owner(`/api/studio/people/media/${uploaded.value.id}`);
     assert.equal((await sharp(privateMedia.value).metadata()).format, "webp");
     assert.equal((await sharp(privateMedia.value).metadata()).exif, undefined);
@@ -867,7 +871,7 @@ test("cestini Studio e archivio owner usano stato/versione correnti senza invii"
     assert.equal((await owner("/api/studio/announcements/" + sentId + "/archive", {
       method: "POST", data: { version: 202, confirm: true },
     })).status, 409, "la seconda conferma non modifica un annuncio già archiviato");
-    assert.equal((await service.db.get("PRAGMA user_version")).user_version, 7);
+    assert.equal((await service.db.get("PRAGMA user_version")).user_version, 8);
     assert.equal((await service.db.get("SELECT COUNT(*) AS n FROM releases")).n, releasesBefore.n);
   } finally { await service.stop(); }
 });
@@ -1077,6 +1081,12 @@ test("NAS locale e snapshot statici", async (t) => {
 
   let application, suggestion;
   await t.test("limiti, validazione e deduplica degli invii", async () => {
+    const applicationSettings = (await owner("/api/studio/applications")).value;
+    assert.equal(applicationSettings.configured, true);
+    const openedApplications = await owner("/api/studio/applications", { method:"PUT", data:{
+      enabled:true, message:"Le candidature sono aperte.", version:applicationSettings.version,
+    } });
+    assert.equal(openedApplications.status, 200);
     const anon = api(service);
     const applicationPath = "/api/forms/application";
     const suggestionPath = "/api/forms/suggestion";
@@ -1406,7 +1416,8 @@ test("stato pubblico e moduli separati, con origine esatta", async () => {
     assert.equal(custom.status, 200);
     assert.equal(custom.headers.get("access-control-allow-origin"), publicOrigin);
     assert.equal(status.status, 200);
-    assert.deepEqual(status.value, { simulated: true, newsletter: false, bug: false, application: false, suggestion: true });
+    assert.deepEqual(status.value, { simulated: true, newsletter: false, bug: false, application: false,
+      applicationMessage: "Le candidature apriranno il 7 gennaio 2027.", suggestion: true });
     assert.equal(status.headers.get("access-control-allow-origin"), service.base);
     assert.match(status.headers.get("vary"), /Origin/i);
     assert.equal(status.headers.get("cache-control"), "no-store");
@@ -1417,6 +1428,78 @@ test("stato pubblico e moduli separati, con origine esatta", async () => {
     assert.equal((await client("/api/forms/suggestion")).status, 200);
     assert.equal((await client("/api/follower")).status, 503);
   } finally { await service.stop(); }
+});
+
+test("Candidature: controllo Owner persistente, rifiuto challenge chiusa e configurazione aggiuntiva", async () => {
+  const data = await mkdtemp(join(work, "applications-control-"));
+  let service = await start(localConfig({ data, collect:true, formKinds:{ application:true }, tick:1000 }));
+  try {
+    const client = api(service);
+    const editor = api(service, await login(service, "editor"));
+    assert.equal((await client("/api/studio/applications")).status, 401);
+    assert.equal((await editor("/api/studio/applications")).status, 403);
+    const owner = api(service, await login(service, "owner"));
+    const settings = (await owner("/api/studio/applications")).value;
+    assert.equal(settings.enabled, false);
+    assert.equal(settings.effective, false);
+    assert.equal(settings.message, "Le candidature apriranno il 7 gennaio 2027.");
+    assert.equal((await client("/api/forms/application")).status, 503);
+    const noCsrf = api(service, { ...await login(service, "owner"), csrf:"invalid" });
+    assert.equal((await noCsrf("/api/studio/applications", { method:"PUT", data:{
+      enabled:true, message:"Le candidature sono aperte.", version:settings.version,
+    } })).status, 403);
+    const opened = await owner("/api/studio/applications", { method:"PUT", data:{
+      enabled:true, message:"Le candidature sono aperte.", version:settings.version,
+    } });
+    assert.equal(opened.status, 200);
+    assert.equal(opened.value.effective, true);
+    assert.equal((await client("/api/public/availability")).value.application, true);
+    const stale = (await client("/api/forms/application")).value.challenge;
+    const retained = randomUUID();
+    await service.db.run("INSERT INTO submissions(id,kind,payload,digest,idem,created) VALUES(?,?,?,?,?,?)",
+      retained, "application", "{\"fixture\":true}", "fixture-digest", randomUUID(), Date.now());
+    const closed = await owner("/api/studio/applications", { method:"PUT", data:{
+      enabled:false, message:"Le candidature apriranno il 7 gennaio 2027.", version:opened.value.version,
+    } });
+    assert.equal(closed.status, 200);
+    assert.equal((await client("/api/forms/application")).status, 503);
+    const rejectedPost = await client("/api/forms/application", { method:"POST", headers:{ "Idempotency-Key":randomUUID() }, data:{
+      fields:{ discord:"fixture", github:"fixture", age:true, interest:"Test", interestOther:"", agent:"Test", agentOther:"", motivation:"Richiesta fittizia di prova." },
+      website:"", challenge:stale,
+    } });
+    assert.equal(rejectedPost.status, 503, "una challenge già emessa non supera la chiusura");
+    assert.equal((await service.db.get("SELECT id FROM submissions WHERE id=?", retained)).id, retained,
+      "una candidatura già accettata resta archiviata dopo la chiusura");
+    const availability = await client("/api/public/availability");
+    assert.equal(availability.value.application, false);
+    assert.equal(availability.value.applicationMessage, "Le candidature apriranno il 7 gennaio 2027.");
+    assert.equal(availability.headers.get("cache-control"), "no-store");
+    assert.equal((await service.db.get("SELECT COUNT(*) AS n FROM application_audit")).n, 2);
+    await service.stop();
+    service = await start(localConfig({ data, collect:true, formKinds:{ application:true }, tick:1000 }));
+    const restarted = api(service, await login(service, "owner"));
+    const persisted = (await restarted("/api/studio/applications")).value;
+    assert.equal(persisted.enabled, false);
+    assert.equal(persisted.version, closed.value.version);
+    assert.equal((await api(service)("/api/forms/application")).status, 503);
+    const reopened = await restarted("/api/studio/applications", { method:"PUT", data:{
+      enabled:true, message:"Le candidature sono aperte.", version:persisted.version,
+    } });
+    assert.equal(reopened.value.effective, true);
+    assert.equal((await api(service)("/api/public/availability")).value.application, true);
+    assert.equal((await service.db.get("SELECT COUNT(*) AS n FROM application_audit")).n, 3);
+  } finally { await service.stop(); }
+
+  const blockedData = await mkdtemp(join(work, "applications-config-disabled-"));
+  const blocked = await start(localConfig({ data:blockedData, collect:true, formKinds:{ application:false } }));
+  try {
+    const owner = api(blocked, await login(blocked, "owner"));
+    const settings = (await owner("/api/studio/applications")).value;
+    assert.equal(settings.configured, false);
+    assert.equal((await owner("/api/studio/applications", { method:"PUT", data:{ enabled:true,
+      message:"Le candidature sono aperte.", version:settings.version } })).status, 409);
+    assert.equal((await api(blocked)("/api/forms/application")).status, 503);
+  } finally { await blocked.stop(); }
 });
 
 test("bug vetrina: invio diretto simulato senza SQLite e senza retry ambiguo", async () => {
@@ -1881,13 +1964,37 @@ test("Roadmap owner, bozza persistente, anteprima e snapshot coerente", async ()
     const editor = api(service, await login(service, "editor"));
     assert.equal((await editor(path, { method: "PUT", data: {} })).status, 403);
     const owner = api(service, await login(service, "owner"));
-    const { items, version } = (await owner(path)).value;
+    let { items, version } = (await owner(path)).value;
     const noCsrf = api(service, { ...await login(service, "owner"), csrf: "invalid" });
     assert.equal((await noCsrf(path, { method:"PUT", data:{ items, version } })).status, 403);
     assert.equal(items.length, 9);
+    assert.deepEqual(items.map(item => item.cover.type), Array(9).fill("asset"));
+    const bytes = await sharp({ create:{ width:640, height:360, channels:3, background:"#324850" } }).webp().toBuffer();
+    const uploaded = await owner(path + "/media", { method:"POST", body:bytes,
+      headers:{ "Content-Type":"application/octet-stream" } });
+    const unused = await owner(path + "/media", { method:"POST", body:bytes,
+      headers:{ "Content-Type":"application/octet-stream" } });
+    assert.equal(uploaded.status, 201);
+    assert.equal((await editor(path + "/media/" + uploaded.value.id)).status, 403);
+    assert.equal((await api(service)(path + "/media/" + uploaded.value.id)).status, 401);
+    assert.equal((await owner(path + "/assets/prato")).status, 200);
+    const library = (await owner(path + "/library")).value;
+    assert.ok(library.assets.some(asset => asset.id === "prato"));
+    assert.ok(library.media.some(media => media.id === uploaded.value.id));
     assert.equal((await owner(path, { method: "PUT", data: { version, items: [] } })).status, 400);
     items[1].title = "Qualificazione <b>test</b>";
     items[1].tasks[0].done = true;
+    items[1].cover = { type:"media", id:uploaded.value.id, alt:"Copertina di prova", x:36, y:62 };
+    const invalidCover = structuredClone(items);
+    invalidCover[1].cover.id = "percorso-non-valido";
+    assert.equal((await owner(path, { method:"PUT", data:{ version, items:invalidCover } })).status, 400);
+    const missingCover = structuredClone(items);
+    missingCover[1].cover.id = randomUUID();
+    assert.equal((await owner(path, { method:"PUT", data:{ version, items:missingCover } })).status, 400);
+    const invalidCrop = structuredClone(items);
+    invalidCrop[1].cover.x = 101;
+    assert.equal((await owner(path, { method:"PUT", data:{ version, items:invalidCrop } })).status, 400);
+    items.unshift(items.splice(1, 1)[0]);
     const save = () => owner(path, { method: "PUT", data: { version, items } });
     assert.equal((await save()).status, 200);
     assert.equal((await save()).status, 409);
@@ -1896,17 +2003,54 @@ test("Roadmap owner, bozza persistente, anteprima e snapshot coerente", async ()
     const again = api(service, await login(service, "owner"));
     const draft = (await again(path)).value;
     assert.deepEqual(draft.items, items);
+    assert.equal(draft.items[0].cover.id, uploaded.value.id, "la copertina segue la fase riordinata");
+    assert.equal((await again(path + "/media/" + uploaded.value.id)).status, 200);
     assert.doesNotMatch((await again("/")).value.toString(), /&lt;b&gt;test/);
     const preview = await again(path + "/preview", { method:"POST", data:{ version:draft.version } });
     assert.match(preview.value.html, /&lt;b&gt;test/);
+    assert.ok(preview.value.html.includes(`/api/studio/roadmap/media/${uploaded.value.id}`));
+    assert.ok(preview.value.html.includes("/studio/roadmap/assets/prato"));
+    let gallery = (await again("/api/studio/gallery")).value;
+    const gallerySaved = await again("/api/studio/gallery", { method:"PUT", data:{ version:gallery.version, items:[
+      ...gallery.items, { id:uploaded.value.id, kind:"concept", alt:"Copertina di prova", caption:"", estuary:false },
+    ] } });
+    assert.ok(gallerySaved.value.used.includes(uploaded.value.id));
+    assert.equal((await again(`/api/studio/gallery/${uploaded.value.id}/trash`, { method:"POST",
+      data:{ version:gallerySaved.value.version, confirm:true } })).status, 409,
+    "un media usato dalla bozza Roadmap non può essere cestinato dalla Galleria");
     const publish = token => again(path + "/publish", { method:"POST", data:{ token, version:draft.version, confirm:true } });
     assert.equal((await publish("invalid")).status, 409);
     const release = await publish(preview.value.token);
     assert.equal(release.status, 202);
     await eventually(async () => (await service.db.get("SELECT status FROM releases WHERE id=?", release.value.id))?.status === "online", "roadmap online");
-    const files = unzipSync((await again("/local/export.zip")).value);
+    const packed = (await again("/local/export.zip")).value;
+    const files = unzipSync(packed);
+    assert.ok(files[`assets/roadmap/${uploaded.value.id}.webp`]);
+    assert.equal(files[`assets/roadmap/${unused.value.id}.webp`], undefined, "solo cover referenziate entrano nello snapshot");
+    assert.equal((await api(service)(`/assets/roadmap/${uploaded.value.id}.webp`)).status, 200);
+    assert.equal((await api(service)(`/assets/roadmap/${unused.value.id}.webp`)).status, 404);
+    for (const name of ["index.html","roadmap.html"]) {
+      assert.ok(Buffer.from(files[name]).toString().includes(`assets/roadmap/${uploaded.value.id}.webp`),
+        `${name} usa la stessa cover canonica della fase prossima`);
+    }
     for (const name of ["index.html","roadmap.html"]) assert.match(Buffer.from(files[name]).toString(), /&lt;b&gt;test/);
     assert.match(Buffer.from(files["roadmap.html"]).toString(), /1 \/ 4/);
+    const snapshotPath = join(data, "roadmap-export.zip");
+    const exportRoot = join(data, "static-pages-export");
+    await writeFile(snapshotPath, packed);
+    execFileSync(process.execPath, [fileURLToPath(new URL("../scripts/local-site.mjs", import.meta.url)), "extract", snapshotPath],
+      { env:{ ...process.env, GATTO_EXPORT:exportRoot }, stdio:"pipe", timeout:20000 });
+    assert.deepEqual(await readFile(join(exportRoot, `assets/roadmap/${uploaded.value.id}.webp`)), Buffer.from(files[`assets/roadmap/${uploaded.value.id}.webp`]));
+    const currentRoadmap = (await again(path)).value;
+    const noLongerDraft = structuredClone(currentRoadmap.items);
+    noLongerDraft[0].cover = null;
+    const updatedRoadmap = await again(path, { method:"PUT", data:{ version:currentRoadmap.version, items:noLongerDraft } });
+    assert.equal(updatedRoadmap.status, 200);
+    gallery = (await again("/api/studio/gallery")).value;
+    assert.ok(gallery.used.includes(uploaded.value.id));
+    assert.equal((await again(`/api/studio/gallery/${uploaded.value.id}/trash`, { method:"POST",
+      data:{ version:gallery.version, confirm:true } })).status, 409,
+    "una cover mantenuta in una release resta protetta dopo averla tolta dalla bozza");
   } finally { await service.stop(); }
 });
 
@@ -1924,6 +2068,31 @@ test("Schema 7: ritorno a 6 e riapplicazione senza perdere bozze o release", asy
   try {
     assert.equal((await db.get("SELECT version FROM roadmap_draft")).version, 2);
     assert.equal((await db.get("SELECT digest FROM releases WHERE id='before'")).digest, "sample");
+    assert.equal((await db.get("PRAGMA integrity_check")).integrity_check, "ok");
+  } finally { await db.close(); }
+});
+
+test("Schema 8: rollback non distruttivo e riapplicazione preservano stato e audit candidature", async () => {
+  const path = join(await mkdtemp(join(work, "applications-rollback-")), "test.sqlite");
+  let db = await openDatabase(path, true);
+  await db.run("UPDATE application_control SET enabled=1,message=?,version=2,updated=20,updated_by='owner-fixture' WHERE id=1",
+    "Le candidature sono aperte.");
+  await db.run("INSERT INTO application_audit(enabled,message,changed,changed_by) VALUES(1,?,20,'owner-fixture')",
+    "Le candidature sono aperte.");
+  await db.close();
+  const raw = new DatabaseSync(path);
+  raw.exec(await readFile(new URL("../scripts/rollback-applications.sql", import.meta.url), "utf8"));
+  assert.equal(raw.prepare("PRAGMA user_version").get().user_version, 7);
+  assert.equal(raw.prepare("SELECT enabled FROM application_control WHERE id=1").get().enabled, 1);
+  assert.equal(raw.prepare("SELECT COUNT(*) AS n FROM application_audit").get().n, 1);
+  raw.close();
+  db = await openDatabase(path, true);
+  try {
+    assert.equal((await db.get("PRAGMA user_version")).user_version, 8);
+    assert.deepEqual(await db.get("SELECT enabled,message,version,updated_by FROM application_control WHERE id=1"), {
+      enabled:1, message:"Le candidature sono aperte.", version:2, updated_by:"owner-fixture",
+    });
+    assert.equal((await db.get("SELECT COUNT(*) AS n FROM application_audit")).n, 1);
     assert.equal((await db.get("PRAGMA integrity_check")).integrity_check, "ok");
   } finally { await db.close(); }
 });

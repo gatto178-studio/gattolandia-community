@@ -3,9 +3,9 @@ import { readFile, writeFile, unlink, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import sharp from "sharp";
 import express from "express";
-import { HttpError, publicOrigin, refPattern } from "./config.mjs";
+import { formEnabled, HttpError, publicOrigin, refPattern } from "./config.mjs";
 import { consumeLimit, equal, hash, sign } from "./security.mjs";
-import { blankDraft, escape, initialRoadmap, renderOverview, states, validateRoadmap, legacyPeopleFromTemplate, makeSnapshot, mediaFor, parseDraft, publicationErrors, readTemplates, renderPeoplePreview, renderStory, siteRoot, storyMeasures, storySizeCss } from "./content.mjs";
+import { blankDraft, escape, initialRoadmap, roadmapAssets, renderOverview, states, validateRoadmap, legacyPeopleFromTemplate, makeSnapshot, mediaFor, parseDraft, publicationErrors, readTemplates, renderPeoplePreview, renderStory, siteRoot, storyMeasures, storySizeCss } from "./content.mjs";
 import { approvedAuthors, ownerByline } from "./access.mjs";
 import { run } from "./db.mjs";
 
@@ -28,6 +28,29 @@ function collectMediaIds(value, output, key = "") {
       else collectMediaIds(child, output, childKey);
     }
   }
+}
+
+async function validateRoadmapMedia(db, items) {
+  const ids = [...new Set(items.filter((item) => item.cover?.type === "media").map((item) => item.cover.id))];
+  for (const id of ids) {
+    if (!await db.get("SELECT id FROM media WHERE id=?", id)) {
+      throw new HttpError(400, "Una copertina della roadmap non è più disponibile nella libreria.");
+    }
+  }
+}
+
+async function usedMediaIds(db) {
+  const used = new Set();
+  for (const row of await db.all("SELECT doc FROM drafts UNION ALL SELECT doc FROM versions UNION ALL SELECT doc FROM roadmap_draft")) {
+    collectMediaIds(JSON.parse(row.doc), used);
+  }
+  for (const row of await db.all("SELECT catalog,gallery,people,roadmap FROM releases")) {
+    collectMediaIds(JSON.parse(row.catalog || "[]"), used);
+    collectMediaIds(JSON.parse(row.gallery || "[]"), used);
+    collectMediaIds(JSON.parse(row.people || "[]"), used);
+    collectMediaIds(JSON.parse(row.roadmap || "[]"), used);
+  }
+  return used;
 }
 
 function categoryName(value) {
@@ -283,10 +306,13 @@ export async function mountStudio(app, config, db, auth) {
   const roadmapDraft = () => db.get("SELECT * FROM roadmap_draft WHERE id=1");
   api.get("/roadmap", auth.owner, async (_req, res) => {
     const draft = await roadmapDraft();
-    res.json({ version: draft.version, items: JSON.parse(draft.doc), states });
+    const items = validateRoadmap(JSON.parse(draft.doc));
+    await validateRoadmapMedia(db, items);
+    res.json({ version: draft.version, items, states });
   });
   api.put("/roadmap", auth.owner, async (req, res) => {
     const items = validateRoadmap(req.body?.items);
+    await validateRoadmapMedia(db, items);
     const version = req.body.version;
     if (!Number.isSafeInteger(version)) throw new HttpError(400, "Versione non valida.");
     const result = await db.run("UPDATE roadmap_draft SET doc=?,updated=?,version=version+1 WHERE id=1 AND version=?",
@@ -298,6 +324,7 @@ export async function mountStudio(app, config, db, auth) {
   async function roadmapState(req) {
     const draft = await roadmapDraft();
     if (draft.version !== req.body?.version) throw new HttpError(409, "Roadmap cambiata. Ricarica la bozza.");
+    await validateRoadmapMedia(db, validateRoadmap(JSON.parse(draft.doc)));
     const previous = await db.get("SELECT id,catalog,gallery,people FROM releases WHERE status='online' ORDER BY created DESC,updated DESC,id DESC LIMIT 1");
     const token = sign(config.secret, JSON.stringify(["roadmap", req.identity.csrf, draft.version, draft.doc, previous?.id]));
     return { draft, previous, token, source: await readTemplates() };
@@ -306,8 +333,63 @@ export async function mountStudio(app, config, db, auth) {
     const { draft, source, token } = await roadmapState(req);
     const html = renderOverview(source.templates.get("roadmap.html"), JSON.parse(draft.doc));
     res.json({ token, html: html.slice(html.indexOf("<main"), html.indexOf("</main>") + 7)
-      .replaceAll("assets/viaggio/", "/studio/")
+      .replace(/assets\/viaggio\/([a-z0-9-]+)\.webp/g, "/studio/roadmap/assets/$1")
+      .replace(/assets\/roadmap\/([a-f0-9-]+)\.webp/g, "/api/studio/roadmap/media/$1")
       .replace("<main", '<link rel="stylesheet" href="/studio/css/site.css"><main') });
+  });
+
+  api.get("/roadmap/library", auth.owner, async (_req, res) => {
+    const media = await db.all("SELECT id,width,height,created FROM media ORDER BY created DESC,id DESC");
+    res.json({
+      assets: Object.entries(roadmapAssets).map(([id, label]) => ({ type: "asset", id, label })),
+      media: media.map(({ id, width, height, created }) => ({ type: "media", id, width, height, created })),
+    });
+  });
+  api.get("/roadmap/assets/:id", auth.owner, async (req, res) => {
+    if (!Object.hasOwn(roadmapAssets, req.params.id)) throw new HttpError(404, "Immagine non disponibile.");
+    res.type("image/webp").send(await readFile(new URL(`assets/viaggio/${req.params.id}.webp`, siteRoot)));
+  });
+  api.get("/roadmap/media/:id", auth.owner, async (req, res) => {
+    if (invalidId(req.params.id) || !await db.get("SELECT id FROM media WHERE id=?", req.params.id)) {
+      throw new HttpError(404, "Immagine non disponibile.");
+    }
+    res.type("image/webp").send(await readFile(webpFile(config, req.params.id)));
+  });
+  let roadmapUploads = 0;
+  api.post("/roadmap/media", auth.owner, express.raw({ type: "application/octet-stream", limit: uploadLimit }), async (req, res) => {
+    await consumeLimit(db, "roadmap-upload:" + req.identity.id, 60000, 12);
+    if (roadmapUploads >= 2) throw new HttpError(429, "Caricamenti in corso. Riprova tra poco.");
+    roadmapUploads++;
+    try { res.status(201).json(await upload(config, db, req.body, req.identity.id)); }
+    finally { roadmapUploads--; }
+  });
+
+  api.get("/applications", auth.owner, async (_req, res) => {
+    const row = await db.get("SELECT enabled,message,version,updated,updated_by FROM application_control WHERE id=1");
+    const configured = formEnabled(config, "application");
+    res.json({ enabled: row.enabled === 1, effective: configured && row.enabled === 1,
+      configured, message: row.message, version: row.version, updated: row.updated, updatedBy: row.updated_by });
+  });
+  api.put("/applications", auth.owner, async (req, res) => {
+    if (!Number.isSafeInteger(req.body?.version) || req.body.version < 1 || typeof req.body.enabled !== "boolean") {
+      throw new HttpError(400, "Stato o versione delle candidature non validi.");
+    }
+    const message = plainText(req.body.message, 180, "Messaggio pubblico", true);
+    if (req.body.enabled && !formEnabled(config, "application")) {
+      throw new HttpError(409, "Le candidature non possono essere aperte finché l’integrazione non è configurata.");
+    }
+    const now = Date.now();
+    const results = await db.batch([
+      run("UPDATE application_control SET enabled=?,message=?,version=version+1,updated=?,updated_by=? WHERE id=1 AND version=?",
+        Number(req.body.enabled), message, now, req.identity.id, req.body.version),
+      run("INSERT INTO application_audit(enabled,message,changed,changed_by) SELECT enabled,message,updated,updated_by FROM application_control WHERE changes()=1 AND id=1 AND version=? AND updated_by=? AND updated=?",
+        req.body.version + 1, req.identity.id, now),
+    ]);
+    if (!results[0].changes) throw new HttpError(409, "Le impostazioni delle candidature sono cambiate. Ricarica prima di salvare.");
+    const row = await db.get("SELECT enabled,message,version,updated,updated_by FROM application_control WHERE id=1");
+    res.json({ enabled: row.enabled === 1, effective: formEnabled(config, "application") && row.enabled === 1,
+      configured: formEnabled(config, "application"), message: row.message, version: row.version,
+      updated: row.updated, updatedBy: row.updated_by });
   });
   api.post("/roadmap/publish", auth.owner, async (req, res) => {
     checkPublishing(config);
@@ -645,11 +727,7 @@ export async function mountStudio(app, config, db, auth) {
     const release = await db.get("SELECT status,version,note FROM releases WHERE kind='gallery' ORDER BY created DESC LIMIT 1");
     const items = JSON.parse(draft.doc);
     const liveItems = JSON.parse(previous?.gallery || "[]");
-    const used = new Set();
-    for (const row of await db.all("SELECT doc FROM drafts UNION ALL SELECT doc FROM versions")) collectMediaIds(JSON.parse(row.doc), used);
-    for (const row of await db.all("SELECT catalog,gallery FROM releases")) {
-      collectMediaIds(JSON.parse(row.catalog || "[]"), used); collectMediaIds(JSON.parse(row.gallery || "[]"), used);
-    }
+    const used = await usedMediaIds(db);
     return { version: draft.version, items, liveItems, used: [...used], release };
   }
   const galleryToken = (identity, draft, previous) => sign(config.secret,
@@ -673,11 +751,7 @@ export async function mountStudio(app, config, db, auth) {
     const items = JSON.parse(draft.doc);
     if (!items.some((item) => item.id === id)) throw new HttpError(404, "L’elemento non è più nella bozza Galleria.");
     if (JSON.parse(previous?.gallery || "[]").some((item) => item.id === id)) throw new HttpError(409, "L’immagine è online. Rimuovila dalla bozza e pubblica una nuova Galleria.");
-    const used = new Set();
-    for (const row of await db.all("SELECT doc FROM drafts UNION ALL SELECT doc FROM versions")) collectMediaIds(JSON.parse(row.doc), used);
-    for (const row of await db.all("SELECT catalog,gallery FROM releases")) {
-      collectMediaIds(JSON.parse(row.catalog || "[]"), used); collectMediaIds(JSON.parse(row.gallery || "[]"), used);
-    }
+    const used = await usedMediaIds(db);
     if (used.has(id)) throw new HttpError(409, "L’immagine è usata da un articolo, una revisione o uno snapshot e non può essere cestinata.");
     const saved = await db.run("UPDATE gallery_draft SET doc=?,version=version+1 WHERE id=1 AND version=?",
       JSON.stringify(items.filter((item) => item.id !== id)), draft.version);

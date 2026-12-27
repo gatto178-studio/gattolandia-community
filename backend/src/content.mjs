@@ -309,6 +309,16 @@ export async function makeSnapshot({ source, catalog, roadmap = initialRoadmap, 
     : null;
   const localAsset = (id) => `assets/diario/${id}.webp`;
   const media = new Map();
+  const roadmapMedia = new Map();
+  roadmap = validateRoadmap(roadmap);
+  for (const phase of roadmap) {
+    if (phase.cover?.type !== "media" || roadmapMedia.has(phase.cover.id)) continue;
+    const { record, bytes } = await getMedia(phase.cover.id);
+    if (!record || !bytes?.length) throw new Error("Copertina della roadmap non disponibile.");
+    const path = `assets/roadmap/${phase.cover.id}.webp`;
+    files[path] = new Uint8Array(bytes);
+    roadmapMedia.set(phase.cover.id, path);
+  }
   for (const article of order) {
     if (article.testOnly !== local || !slugPattern.test(article.doc.slug)) throw new Error("Contenuto non compatibile con il profilo di export.");
     for (const img of images(article.doc)) {
@@ -366,7 +376,7 @@ export async function makeSnapshot({ source, catalog, roadmap = initialRoadmap, 
 
   for (const [path, html] of source.templates) {
     const $ = load(html);
-    fillRoadmap($, roadmap);
+    fillRoadmap($, roadmap, roadmapMedia);
     const canonical = publicOrigin + "/" + (path === "index.html" ? "" : path);
     $('link[rel="canonical"]').attr("href", canonical);
     $('meta[property="og:url"]').attr("content", canonical);
@@ -476,6 +486,15 @@ export async function makeSnapshot({ source, catalog, roadmap = initialRoadmap, 
 }
 
 export const states = { archived: "Archiviata", next: "Prossima fase", active: "In corso", planned: "Pianificata" };
+export const roadmapAssets = Object.freeze({
+  prato: "Altopiano verde", ghiaccio: "Ghiacciaio", neve: "Montagne innevate", ciliegi: "Foresta in fiore",
+  fortezza: "Fortezza di pietra", cratere: "Cratere vulcanico", oceano: "Costa oceanica", autunno: "Foresta autunnale", tramonto: "Rilievi al tramonto",
+});
+const legacyRoadmapCovers = Object.freeze({
+  Geografia: "prato", Qualificazione: "ghiaccio", Backend: "neve", Economia: "ciliegi", Costruzioni: "fortezza",
+  Industria: "cratere", Trasporti: "oceano", "Stati e aziende": "autunno", Spazio: "tramonto",
+});
+const assetCover = (id, alt) => ({ type: "asset", id, alt, x: 50, y: 50 });
 export const initialRoadmap = [
   ["Geografia", "Worldgen 0.0.9 · Continenti, idrografia, biomi, vulcani e strutture rare.", ["Archiviazione della geografia 0.0.9"], "archived"],
   ["Qualificazione", "Verifiche tecniche su Java e Bedrock, generazione, persistenza e prestazioni sostenute.",
@@ -488,7 +507,8 @@ export const initialRoadmap = [
   ["Stati e aziende", "Organizzazione delle comunità e servizi.", ["Stati e aziende", "Banche e mercato"]],
   ["Spazio", "Viaggi oltre la Terra, da valutare sul piano tecnico.", ["Dimensioni planetarie", "Fattibilità dei viaggi interplanetari"]],
 ].map(([title, description, tasks, state = "planned"]) => ({
-  title, description, state, tasks: tasks.map(title => ({ title, done: state === "archived" })),
+  title, description, state, cover: assetCover(legacyRoadmapCovers[title], `Panorama della fase ${title}`),
+  tasks: tasks.map(title => ({ title, done: state === "archived" })),
 }));
 
 export function validateRoadmap(items) {
@@ -501,7 +521,20 @@ export function validateRoadmap(items) {
   return items.map(item => {
     if (!item || typeof item.state !== "string" || !Object.hasOwn(states, item.state) ||
         !Array.isArray(item.tasks) || item.tasks.length > 60) invalid();
-    return { title: field(item.title, 90), description: field(item.description, 700), state: item.state,
+    let cover = item.cover;
+    if (cover === undefined) {
+      const id = legacyRoadmapCovers[item.title];
+      cover = id ? assetCover(id, `Panorama della fase ${item.title}`) : null;
+    } else if (cover !== null) {
+      const validId = cover.type === "asset"
+        ? Object.hasOwn(roadmapAssets, cover.id)
+        : cover.type === "media" && typeof cover.id === "string" && refPattern.test(cover.id);
+      if (!validId || typeof cover.alt !== "string" || cover.alt.length > 180 ||
+          !Number.isInteger(cover.x) || cover.x < 0 || cover.x > 100 ||
+          !Number.isInteger(cover.y) || cover.y < 0 || cover.y > 100) invalid();
+      cover = { type: cover.type, id: cover.id, alt: cover.alt.trim(), x: cover.x, y: cover.y };
+    }
+    return { title: field(item.title, 90), description: field(item.description, 700), state: item.state, cover,
       tasks: item.tasks.map(task => {
         if (typeof task?.done !== "boolean") invalid();
         return { title: field(task.title, 160), done: task.done };
@@ -515,24 +548,26 @@ function news(items) {
     '<a class="button outline" href="roadmap.html">Vedi roadmap →</a>';
 }
 
-function fillRoadmap($, items) {
+function fillRoadmap($, items, roadmapMedia = new Map()) {
   if ($("[data-news]").length) {
     $("[data-news]").html(news(items));
     $("[data-diary]").html('<h2 id="archivio">Archivio</h2><p>Non ci sono ancora articoli pubblicati.</p>');
   }
   if (!$("[data-home-map], [data-roadmap]").length) return;
+  items = validateRoadmap(items);
   const links = [], phases = [];
   const completed = items.filter(item => item.state === "archived").length;
   const upcoming = items.find(item => item.state === "active") || items.find(item => item.state === "next");
-  const photos = ["prato","ghiaccio","neve","ciliegi","fortezza","cratere","oceano","autunno","tramonto"];
   let focus = "";
-  items.forEach(({ title, description, state, tasks }, index) => {
+  items.forEach(({ title, description, state, tasks, cover }, index) => {
     const id = "tappa-" + (index + 1);
     const number = String(index+1).padStart(2,"0");
     const badge = `<span class="badge" aria-hidden="true">${state === "archived" ? "✓" : number}</span>`;
     links.push(`<a href="roadmap.html#${id}" class="${state}">${badge}${escape(title)}<span class="sr-only"> · ${states[state]}</span></a>`);
     const done = tasks.filter(task => task.done).length;
-    const photo = `<img loading="lazy" src="assets/viaggio/${photos[index % photos.length]}-m.webp" alt="">`;
+    const coverPath = cover?.type === "asset" ? `assets/viaggio/${cover.id}.webp` :
+      cover?.type === "media" ? roadmapMedia.get(cover.id) || `assets/roadmap/${cover.id}.webp` : "";
+    const photo = coverPath ? `<img class="roadmap-cover" loading="lazy" src="${escape(coverPath)}" alt="${escape(cover.alt)}" data-crop-x="${cover.x}" data-crop-y="${cover.y}">` : "";
     const list = tasks.length ? `<ul>${tasks.map(task => `<li><b>${task.done ? "✓ Completata" : "Da fare"}</b> · ${escape(task.title)}</li>`).join("")}</ul>` : "";
     const total = tasks.length ? `<span class="completion">${done} / ${tasks.length} attività · ${Math.round(done*100/tasks.length)}%<progress aria-label="Attività completate" value="${done}" max="${tasks.length}"></progress></span>` : "Nessuna attività registrata.";
     const copy = `<h2>${escape(title)}</h2><p>${escape(description)}</p>`;
@@ -550,6 +585,6 @@ function fillRoadmap($, items) {
 
 export function renderOverview(html, items = initialRoadmap) {
   const $ = load(html);
-  fillRoadmap($, items);
+  fillRoadmap($, items, new Map());
   return $.html();
 }

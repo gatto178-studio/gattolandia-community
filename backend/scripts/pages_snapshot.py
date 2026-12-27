@@ -31,7 +31,7 @@ for name in ["prato", "neve", "fortezza", "autunno", "ciliegi", "ghiaccio", "oce
 PAGES.update(f"assets/atlante/mondo-{frame:03}.webp" for frame in range(24))
 
 REVISION = r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}"
-GENERATED = re.compile(r"(diario/[a-z0-9]+(?:-[a-z0-9]+)*\.html|assets/diario/misure\.css|assets/(?:diario|galleria|persone)/" + REVISION + r"\.webp)")
+GENERATED = re.compile(r"(diario/[a-z0-9]+(?:-[a-z0-9]+)*\.html|assets/diario/misure\.css|assets/(?:diario|galleria|persone|roadmap)/" + REVISION + r"\.webp)")
 CONTENT_TYPE = re.compile(r"[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+")
 
 

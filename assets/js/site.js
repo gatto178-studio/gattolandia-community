@@ -1,4 +1,5 @@
 const menu = document.querySelector(".menu-toggle");
+const root = document.documentElement;
 
 if (menu) {
   const header = menu.closest(".site-header");
@@ -138,20 +139,30 @@ if (archive) {
   filters(bar, [...archive.querySelectorAll("li")], item => item.querySelector(".diary-category")?.textContent || "Senza categoria", "Tutti");
 }
 
-if ("IntersectionObserver" in window) {
+if (typeof IntersectionObserver === "function") {
   const observer = new IntersectionObserver(entries => {
     for (const entry of entries) if (entry.isIntersecting) {
       entry.target.classList.add("arrived");
       observer.unobserve(entry.target);
     }
   });
-  document.querySelectorAll(".band > h2, .mosaic figure, .phase").forEach(el => observer.observe(el));
+  const cards = document.querySelectorAll(
+    ".home .journeys > article, .home [data-home-map] .spotlight, .home .diary-feature, .home [data-home-latest], " +
+    ".phase-grid .phase, .diary-feature, .diary-archive .diary-card, [data-latest-update] .latest-update-card, " +
+    ".mosaic figure, .concept-gallery figure, .journeys.dual > article, .apply-layout > .collaboration-intro"
+  );
+  if (!root.hasAttribute("data-still")) {
+    cards.forEach(el => {
+      el.dataset.reveal = "";
+      observer.observe(el);
+    });
+    if (cards.length) root.dataset.revealReady = "";
+  }
 }
 
 // The explicit site preference takes precedence on machines reporting reduced motion.
 const contents = document.querySelector(".contents");
 if (contents && matchMedia("(max-width:76rem)").matches) contents.open = false;
-const root = document.documentElement;
 const motionButton = document.querySelector(".motion");
 const homeScene = document.querySelector("#nilo");
 const skies = [
@@ -165,7 +176,8 @@ const skies = [
 ];
 let lastTone;
 function setAtmosphere(position) {
-  const phase = root.hasAttribute("data-still") ? 27 : Math.round(position*8)/8;
+  if (!homeScene) return;
+  const phase = Math.round(position*8)/8;
   if (lastTone === phase) return;
   lastTone = phase;
   const i = skies.findIndex(sky => sky[0] >= phase);
@@ -183,15 +195,6 @@ function setAtmosphere(position) {
   }
 }
 
-let pageLength = 1, themeFrame;
-function syncTheme() {
-  themeFrame = 0;
-  if (!homeScene) {
-    const fraction = Math.min(1, Math.max(0,scrollY/pageLength));
-    // Cover, copper dusk, deep night, then the dawn palette in the footer.
-    setAtmosphere(fraction < .3 ? 27 - fraction * (16/.3) : 11 + (fraction-.3) * (16/.7));
-  }
-}
 function preference(still) {
   root.toggleAttribute("data-still",still);
   motionButton.setAttribute("aria-pressed",String(still));
@@ -199,8 +202,7 @@ function preference(still) {
   motionButton.lastElementChild.textContent = still ? "Attiva animazioni" : "Riduci animazioni";
   motionButton.setAttribute("aria-label",motionButton.lastElementChild.textContent);
   motionButton.title = motionButton.lastElementChild.textContent;
-  setAtmosphere(homeScene ? 0 : 27);
-  syncTheme();
+  if (homeScene) setAtmosphere(Number(homeScene.dataset.frame || 0));
   window.dispatchEvent(new Event("motionchange"));
 }
 if (motionButton) {
@@ -219,11 +221,4 @@ if (motionButton) {
     }
     try { localStorage.setItem("gatto-motion", off ? "still" : "full"); } catch { /* session only */ }
   };
-  if (!homeScene) {
-    new ResizeObserver(() => {
-      pageLength = Math.max(1,document.body.offsetHeight-innerHeight);
-      syncTheme();
-    }).observe(document.body);
-    window.addEventListener("scroll", () => { themeFrame ||= requestAnimationFrame(syncTheme); }, { passive:true });
-  }
 }

@@ -28,7 +28,7 @@ let expanded = false;
 let previousPanes;
 let galleryPanel;
 let ownerPanel;
-let peoplePanel, roadmapPanel;
+let peoplePanel, roadmapPanel, applicationsPanel;
 let activeSection = "diario";
 let switchingSection = false;
 
@@ -157,8 +157,8 @@ function confirmAction(title, message) {
 }
 
 async function selectSection(name, { pushHistory = false } = {}) {
-  if (!["diario", "galleria", "annunci", "persone", "roadmap"].includes(name) ||
-      (["annunci", "persone", "roadmap"].includes(name) && identity?.role !== "owner")) name = "diario";
+  if (!["diario", "galleria", "annunci", "persone", "roadmap", "applications"].includes(name) ||
+      (["annunci", "persone", "roadmap", "applications"].includes(name) && identity?.role !== "owner")) name = "diario";
   if (name === activeSection) {
     if (location.hash !== "#" + name) window.history.replaceState(null, "", "#" + name);
     return;
@@ -168,7 +168,7 @@ async function selectSection(name, { pushHistory = false } = {}) {
   try {
     if (activeSection === "diario") await flush();
     else {
-      const panel = activeSection === "roadmap" ? roadmapPanel : activeSection === "galleria" ? galleryPanel : activeSection === "persone" ? peoplePanel : ownerPanel;
+      const panel = activeSection === "roadmap" ? roadmapPanel : activeSection === "galleria" ? galleryPanel : activeSection === "persone" ? peoplePanel : activeSection === "applications" ? applicationsPanel : ownerPanel;
       if (panel?.beforeLeave && !await panel.beforeLeave()) {
         const current = new URL(location.href);
         current.hash = activeSection;
@@ -185,7 +185,7 @@ async function selectSection(name, { pushHistory = false } = {}) {
       else link.removeAttribute("aria-current");
     });
     if (pushHistory) window.history.pushState(null, "", "#" + name);
-    const panel = name === "roadmap" ? roadmapPanel : name === "galleria" ? galleryPanel : name === "annunci" ? ownerPanel : name === "persone" ? peoplePanel : null;
+    const panel = name === "roadmap" ? roadmapPanel : name === "galleria" ? galleryPanel : name === "annunci" ? ownerPanel : name === "persone" ? peoplePanel : name === "applications" ? applicationsPanel : null;
     await panel?.onEnter?.();
     if (name !== "diario") get("#section-" + name).querySelector("h1").focus({ preventScroll: true });
   } catch (error) {
@@ -671,6 +671,9 @@ async function initialize() {
     const { mountRoadmap } = await import("/studio/roadmap.js");
     roadmapPanel = mountRoadmap({ studio, identity, confirmAction });
     get("#roadmap-open").hidden = false;
+    const { mountApplications } = await import("/studio/applications.js");
+    applicationsPanel = mountApplications({ studio, confirmAction });
+    get("#applications-open").hidden = false;
   }
   await reloadList();
   renderList();

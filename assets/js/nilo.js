@@ -17,7 +17,7 @@ function request() {
 
 function measure() {
   section.classList.toggle("running", !document.documentElement.hasAttribute("data-still"));
-  start = Math.round(section.getBoundingClientRect().top + scrollY - parseFloat(getComputedStyle(pinned).top));
+  start = Math.max(0, Math.round(section.getBoundingClientRect().top + scrollY - parseFloat(getComputedStyle(pinned).top)));
   riverHeight = pinned.offsetHeight;
   distance = section.offsetHeight - riverHeight;
   if (!distance) {

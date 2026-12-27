@@ -18,7 +18,7 @@ def travel(page, selector, point):
     scene = page.locator(selector)
     if selector == VIEW[0]:
         scene.evaluate("""(e,p) => scrollTo({top:e.getBoundingClientRect().top+scrollY-parseFloat(getComputedStyle(e.firstElementChild).top)+(e.offsetHeight-e.firstElementChild.offsetHeight)*p,behavior:'instant'})""", point)
-        page.wait_for_function("""p => Math.abs(Number(document.querySelector('.river').style.getPropertyValue('--progress'))-p)<.002""",arg=point)
+        page.wait_for_function("""p => { const raw=document.querySelector('.river').style.getPropertyValue('--progress'); return Math.abs((raw ? Number(raw) : 0)-p)<.002; }""",arg=point)
         assert abs(page.locator(".river").bounding_box()["y"] - page.locator(".site-header").bounding_box()["height"]) <= 2
         if point:
             expect(page.locator(".frames img")).to_have_count(2)
@@ -53,6 +53,23 @@ def check_nile(page):
             assert .45 < page.locator(".frames img").last.evaluate("img=>Number(img.style.opacity)") < .55
 
 
+def check_static_palette(page):
+    def signature():
+        return page.evaluate("""() => {
+          const root = document.documentElement;
+          const css = getComputedStyle(root);
+          return [root.style.getPropertyValue('--night'), root.style.getPropertyValue('--surface'),
+            root.style.getPropertyValue('--action'), root.hasAttribute('data-day'), root.hasAttribute('data-twilight'),
+            css.getPropertyValue('--night').trim(), getComputedStyle(document.body).backgroundColor];
+        }""")
+    baseline = signature()
+    assert baseline[0:3] == ["", "", ""] and baseline[3:5] == [False, False], baseline
+    for point in (0, .5, 1, .5, 0):
+        page.evaluate("fraction => scrollTo({top:(document.documentElement.scrollHeight-innerHeight)*fraction,behavior:'instant'})", point)
+        page.wait_for_timeout(35)
+        assert signature() == baseline, (page.url, point, baseline, signature())
+
+
 def check_scene(page, label, selector=VIEW[0], capture=False):
     if selector == VIEW[0]:
         return check_nile(page)
@@ -84,6 +101,7 @@ def real_inputs(page, touch):
             cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": x, "y": y}]})
             page.wait_for_timeout(12)
         cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+        page.wait_for_timeout(350)
     else:
         page.mouse.move(900, 600)
         page.mouse.wheel(0, 245)
@@ -113,12 +131,26 @@ def full_matrix(chromium):
                     page.on("pageerror", lambda e: errors.append(str(e)))
                     assert page.goto(BASE + prefix, wait_until="load").ok
                     initial = [url for url in requests if re.search(r"/viaggio/\d+(-m)?\.webp$", url)]
-                    assert len(initial) == 1, initial
+                    assert 1 <= len(initial) <= 2 and all(re.search(r"/viaggio/0(-m)?\.webp$", url) for url in initial), initial
                     check_nile(page)
+                    if gpu == "off" and motion == "reduce" and not mobile and prefix == "/":
+                        assert page.locator("#nilo.running").count() == 1
+                        page.locator(".motion").click()
+                        assert page.evaluate("localStorage.getItem('gatto-motion')") == "still"
+                        page.reload(wait_until="load")
+                        assert page.locator("#nilo.running").count() == 0
+                        page.locator(".motion").click()
+                        assert page.evaluate("localStorage.getItem('gatto-motion')") == "full"
+                        assert page.locator("#nilo.running").count() == 1
+                        check_nile(page)
                     if prefix != "/":
                         real_inputs(page, mobile)
                     page.goto(BASE + prefix + "mondo.html")
                     check_scene(page, gpu + motion, VIEW[1])
+                    if not mobile and prefix == "/":
+                        for path in ("roadmap.html", "diario.html", "galleria.html", "collabora.html"):
+                            assert page.goto(BASE + prefix + path, wait_until="load").ok
+                            check_static_palette(page)
                     assert not errors, errors
                     page.close()
                 context.close()

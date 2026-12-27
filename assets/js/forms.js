@@ -92,6 +92,9 @@ function enableForm(form, simulated) {
   async function responseData(response) {
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
+      if (form.dataset.form === "application" && response.status === 503 && typeof data.error === "string") {
+        throw new Error(data.error);
+      }
       if (form.dataset.form === "bug" && response.status === 503) {
         throw new Error("Il modulo non è disponibile al momento. Riprova più tardi.");
       }
@@ -183,9 +186,13 @@ function enableForm(form, simulated) {
       attempt = undefined;
     } catch (error) {
       const detail = error instanceof TypeError || error.name === "TimeoutError" ? "Servizio temporaneamente irraggiungibile." : error.message;
+      const applicationClosed = form.dataset.form === "application" && detail.startsWith("Le candidature");
+      if (applicationClosed) form.querySelector("fieldset").disabled = true;
       status.textContent = form.dataset.form === "bug" && !bugPostStarted &&
         (error instanceof TypeError || error.name === "TimeoutError")
         ? "Invio non avviato: il servizio non risponde. Riprova più tardi."
+        : applicationClosed
+          ? detail + " Nessun dato è stato salvato."
         : "Ricezione non confermata. " + detail;
       if (form.dataset.form === "bug" && bugPostStarted && (error.uncertain || error instanceof TypeError || error.name === "TimeoutError")) {
         bugOutcomeUnknown = true;
@@ -226,6 +233,10 @@ function reportAvailability(message) {
     status.textContent = message;
     if (alternative) status.append(" Contatto: ", alternative, ".");
   }
+  const form = document.querySelector('[data-form="application"]');
+  const formStatus = form?.querySelector(".form-status");
+  if (form) form.querySelector("fieldset").disabled = true;
+  if (formStatus) formStatus.textContent = message;
 }
 
 async function checkAvailability() {
@@ -246,13 +257,33 @@ async function checkAvailability() {
   }
   const state = await response.json().catch(() => null);
   if (state?.simulated !== local ||
-      !["application", "suggestion", "newsletter", "bug"].every((key) => typeof state[key] === "boolean")) {
+      !["application", "suggestion", "newsletter", "bug"].every((key) => typeof state[key] === "boolean") ||
+      typeof state.applicationMessage !== "string") {
     reportAvailability("Non riusciamo a verificare lo stato. Riprova più tardi.");
     return;
   }
 
   for (const status of flowStatuses) {
     const kind = status.dataset.flowStatus;
+    if (kind === "application") {
+      const applicationForm = document.querySelector('[data-form="application"]');
+      const publicMessage = state.applicationMessage || "Le candidature apriranno il 7 gennaio 2027.";
+      if (!state.application) {
+        const alternative = status.querySelector("a");
+        status.textContent = publicMessage;
+        if (alternative) status.append(" Contatto: ", alternative, ".");
+        applicationForm.querySelector("fieldset").disabled = true;
+        applicationForm.querySelector(".form-status").textContent = publicMessage;
+        continue;
+      }
+      enableForm(applicationForm, state.simulated);
+      const alternative = status.querySelector("a");
+      status.textContent = state.simulated ? "Modalità di prova. Usa solo dati fittizi." : state.applicationMessage;
+      if (alternative) status.append(" Contatto: ", alternative, ".");
+      document.querySelector("#candidatura").hidden = false;
+      document.querySelector("[data-form-entry]").hidden = false;
+      continue;
+    }
     if (!state[kind]) {
       const alternative = status.querySelector("a");
       status.textContent = kind === "newsletter" ? "Le iscrizioni sono chiuse al momento." :

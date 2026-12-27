@@ -88,6 +88,14 @@ function submission(kind, body) {
 }
 
 export function mountForms(app, config, db, adapter) {
+  const closedApplicationMessage = "Le candidature apriranno il 7 gennaio 2027.";
+  const applicationState = async () => {
+    const row = await db.get("SELECT enabled,message FROM application_control WHERE id=1");
+    const configured = formEnabled(config, "application");
+    const enabled = configured && row?.enabled === 1;
+    return { enabled, configured,
+      message: !configured && row?.enabled === 1 ? closedApplicationMessage : row?.message || closedApplicationMessage };
+  };
   // Public bug reports are sent directly to the fixed public repository. Keep
   // only short-lived idempotency/rate-limit metadata in memory; never persist
   // their text, delivery result, or queue state in SQLite.
@@ -109,34 +117,43 @@ export function mountForms(app, config, db, adapter) {
     putBounded(bugRates, id, { count, expires: (Math.floor(now / 900_000) + 1) * 900_000 });
     if (count > max) throw new HttpError(429, "Hai fatto diversi tentativi. Aspetta qualche minuto e riprova.");
   };
-  app.get("/api/public/availability", (req, res) => {
-    res.vary("Origin");
-    const origin = req.get("Origin") ||
-      (config.local && req.get("Sec-Fetch-Site") === "same-origin" ? config.api : "");
-    if (!config.origins.includes(origin)) throw new HttpError(403, "Origine non consentita.");
-    res.set("Access-Control-Allow-Origin", origin).json({
-      simulated: config.local,
-      newsletter: config.newsletter === true && (config.local || config.oauth),
-      bug: formEnabled(config, "bug"),
-      application: formEnabled(config, "application"),
-      suggestion: formEnabled(config, "suggestion"),
-    });
+  app.get("/api/public/availability", async (req, res, next) => {
+    try {
+      res.vary("Origin");
+      const origin = req.get("Origin") ||
+        (config.local && req.get("Sec-Fetch-Site") === "same-origin" ? config.api : "");
+      if (!config.origins.includes(origin)) throw new HttpError(403, "Origine non consentita.");
+      const application = await applicationState();
+      res.set({ "Access-Control-Allow-Origin": origin, "Cache-Control": "no-store" }).json({
+        simulated: config.local,
+        newsletter: config.newsletter === true && (config.local || config.oauth),
+        bug: formEnabled(config, "bug"),
+        application: application.enabled,
+        applicationMessage: application.message,
+        suggestion: formEnabled(config, "suggestion"),
+      });
+    } catch (error) { next(error); }
   });
   const path = "/api/forms/:kind";
-  app.use(path, (req, res, next) => {
-    const requested = req.get("Origin");
-    // Browsers omit Origin on same-origin GET requests. Only the loopback profile
-    // serves both the public pages and the API on the same origin.
-    const sameOriginChallenge = config.local && req.method === "GET" && req.get("Sec-Fetch-Site") === "same-origin";
-    req.formOrigin = requested || (sameOriginChallenge ? config.api : "");
-    if (!config.origins.includes(req.formOrigin)) throw new HttpError(403, "Origine non consentita.");
-    res.vary("Origin").set("Access-Control-Allow-Origin", req.formOrigin);
-    res.set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-    res.set("Access-Control-Allow-Headers", "Content-Type, Idempotency-Key");
-    if (req.method === "OPTIONS") return res.sendStatus(204);
-    if (!Object.hasOwn(allowed, req.params.kind)) throw new HttpError(404, "Modulo sconosciuto.");
-    if (!formEnabled(config, req.params.kind)) throw new HttpError(503, "Il modulo non è ancora attivo.");
-    next();
+  app.use(path, async (req, res, next) => {
+    try {
+      const requested = req.get("Origin");
+      // Browsers omit Origin on same-origin GET requests. Only the loopback profile
+      // serves both the public pages and the API on the same origin.
+      const sameOriginChallenge = config.local && req.method === "GET" && req.get("Sec-Fetch-Site") === "same-origin";
+      req.formOrigin = requested || (sameOriginChallenge ? config.api : "");
+      if (!config.origins.includes(req.formOrigin)) throw new HttpError(403, "Origine non consentita.");
+      res.vary("Origin").set("Access-Control-Allow-Origin", req.formOrigin);
+      res.set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+      res.set("Access-Control-Allow-Headers", "Content-Type, Idempotency-Key");
+      if (req.method === "OPTIONS") return res.sendStatus(204);
+      if (!Object.hasOwn(allowed, req.params.kind)) throw new HttpError(404, "Modulo sconosciuto.");
+      if (req.params.kind === "application") {
+        const state = await applicationState();
+        if (!state.enabled) throw new HttpError(503, state.message);
+      } else if (!formEnabled(config, req.params.kind)) throw new HttpError(503, "Il modulo non è ancora attivo.");
+      next();
+    } catch (error) { next(error); }
   });
   const fingerprint = (req) => sign(config.secret, `form:${Math.floor(Date.now() / day)}:${req.clientIP}`);
   const binding = (req, time, nonce) => sign(config.secret, `${req.params.kind}:${req.formOrigin}:${req.clientIP}:${time}:${nonce}`);
@@ -158,6 +175,10 @@ export function mountForms(app, config, db, adapter) {
     const key = req.get("Idempotency-Key");
     if (!refPattern.test(key || "")) throw new HttpError(400, "Riferimento di invio non valido.");
     const kind = req.params.kind;
+    if (kind === "application") {
+      const state = await applicationState();
+      if (!state.enabled) throw new HttpError(503, state.message);
+    }
     if (req.body?.website !== "") throw new HttpError(400, "Invio respinto dai controlli antispam.");
     const fields = submission(kind, req.body);
     if (kind === "bug") {
@@ -225,14 +246,20 @@ export function mountForms(app, config, db, adapter) {
     const [consumed, inserted] = await db.batch([
       run("INSERT OR IGNORE INTO rates VALUES(?,1,?)", challengeKey, now + 20 * 60_000),
       run(`INSERT INTO submissions SELECT ?,?,?,?,?,?
-        WHERE changes()=1 AND NOT EXISTS (
+        WHERE changes()=1 AND (?<>'application' OR EXISTS (
+          SELECT 1 FROM application_control WHERE id=1 AND enabled=1
+        )) AND NOT EXISTS (
           SELECT 1 FROM submissions WHERE kind=? AND digest=? AND created>?
-        ) ON CONFLICT(idem) DO NOTHING`, id, kind, payload, digest, actorKey, now, kind, digest, now - day),
+        ) ON CONFLICT(idem) DO NOTHING`, id, kind, payload, digest, actorKey, now, kind, kind, digest, now - day),
       ...targets[kind].map((target) => run(
         "INSERT INTO deliveries(submission,target,next,state,note) SELECT id,?,?,?,? FROM submissions WHERE id=?",
         target, now, "queued", "", id)),
     ]);
     if (!inserted.changes) {
+      if (kind === "application") {
+        const state = await applicationState();
+        if (!state.enabled) throw new HttpError(503, state.message);
+      }
       const current = await db.get(`SELECT id, digest FROM submissions
         WHERE idem=? OR (kind=? AND digest=? AND created>?) ORDER BY idem=? DESC LIMIT 1`,
         actorKey, kind, digest, now - day, actorKey);

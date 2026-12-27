@@ -17,6 +17,8 @@ node src/server.mjs --local
 
 I primi due comandi esercitano SQLite, le risposte degli adapter simulati e il validatore dell’archivio usato dal runner. I test generano `data/community-verifications/snapshot-fixture.zip` e un archivio volutamente invalido. Sono file fittizi ignorati da Git. In questo profilo il processo non usa credenziali reali o API remote. Il database locale del server si trova in `data/community-second-verified` e lo Studio è su [127.0.0.1:28780/admin/](http://127.0.0.1:28780/admin/).
 
+Schema 8 aggiunge il controllo owner delle candidature e il relativo audit senza modificare le bozze o le consegne già registrate. `scripts/rollback-applications.sql` riporta il numero di schema a 7 senza eliminare le tabelle o i dati: il backend 7 le ignora e una successiva migrazione a 8 conserva impostazioni e audit.
+
 Per ripetere la verifica UI con Python Playwright, installa la libreria nell’ambiente di test. Usa un Chromium già disponibile impostando `GATTO_BROWSER`. Con il servizio simulato in esecuzione:
 
 ```powershell

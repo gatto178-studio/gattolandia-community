@@ -6,10 +6,10 @@ import express from "express";
 import { unzipSync } from "fflate";
 import { configuration, HttpError } from "./config.mjs";
 import { openDatabase } from "./db.mjs";
-import { publicFiles, renderOverview, siteRoot } from "./content.mjs";
+import { publicFiles, roadmapAssets, renderOverview, siteRoot } from "./content.mjs";
 import { security } from "./security.mjs";
 import { mountForms } from "./forms.mjs";
-import { mountStudio } from "./studio.mjs";
+import { mountStudio, webpFile } from "./studio.mjs";
 import { networkAdapter, simulation } from "./integrations.mjs";
 import { mountAccess, seedEditors } from "./access.mjs";
 import { mountNewsletter, makeNoticeWorker } from "./newsletter.mjs";
@@ -69,9 +69,14 @@ export async function createService(config, hooks) {
   });
   app.get("/studio/admin.js", auth.session, async (_req, res) => res.type("js").send(await readFile(new URL("admin.js", studioFiles))));
   app.get("/studio/gallery.js", auth.session, async (_req, res) => res.type("js").send(await readFile(new URL("gallery.js", studioFiles))));
+  app.get("/studio/applications.js", auth.session, auth.owner, async (_req, res) => res.type("js").send(await readFile(new URL("applications.js", studioFiles))));
   app.get(["autunno", "autunno-m", "ghiaccio-m", "prato-m", "neve-m", "ciliegi-m", "fortezza-m", "cratere-m", "oceano-m", "tramonto-m"].map(name => "/studio/" + name + ".webp"), auth.session, auth.owner, async (req, res) =>
     res.type("webp").send(await readFile(new URL("assets/viaggio/" + req.path.split("/").pop(), siteRoot))));
   app.get("/studio/roadmap.js", auth.session, auth.owner, async (_req, res) => res.type("js").send(await readFile(new URL("roadmap.js", studioFiles))));
+  app.get("/studio/roadmap/assets/:id", auth.session, auth.owner, async (req, res) => {
+    if (!Object.hasOwn(roadmapAssets, req.params.id)) throw new HttpError(404, "Immagine non disponibile.");
+    res.type("webp").send(await readFile(new URL(`assets/viaggio/${req.params.id}.webp`, siteRoot)));
+  });
   app.get("/studio/people.js", auth.session, auth.owner, async (_req, res) => res.type("js").send(await readFile(new URL("people.js", studioFiles))));
   app.get("/studio/response.mjs", auth.session, async (_req, res) => res.type("js").send(await readFile(new URL("response.mjs", studioFiles))));
   app.get("/studio/follower.js", async (_req, res) => res.type("js").send(await readFile(new URL("follower.js", studioFiles))));
@@ -117,6 +122,14 @@ export async function createService(config, hooks) {
         const live = await db.get("SELECT roadmap FROM releases WHERE status='online' ORDER BY created DESC,updated DESC,id DESC LIMIT 1");
         return res.type("html").send(renderOverview(await readFile(new URL(path, siteRoot), "utf8"),
           live?.roadmap ? JSON.parse(live.roadmap) : undefined));
+      }
+      const roadmapMedia = /^assets\/roadmap\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.webp$/.exec(path);
+      if (roadmapMedia) {
+        const release = await db.get("SELECT roadmap FROM releases WHERE status='online' ORDER BY created DESC,updated DESC,id DESC LIMIT 1");
+        const items = release?.roadmap ? JSON.parse(release.roadmap) : [];
+        if (!items.some((item) => item.cover?.type === "media" && item.cover.id === roadmapMedia[1]) ||
+            !await db.get("SELECT id FROM media WHERE id=?", roadmapMedia[1])) throw new HttpError(404, "File non presente nello snapshot.");
+        return res.type("webp").send(await readFile(webpFile(config, roadmapMedia[1])));
       }
       if (publicFiles.includes(path)) return res.type(type(path)).send(await readFile(new URL(path, siteRoot)));
       throw new HttpError(404, "Pagina non trovata.");
