@@ -1,7 +1,6 @@
 """Run against the static export so the same camera is exercised without NAS."""
 import argparse
 import ctypes
-from hashlib import sha256
 import os
 from pathlib import Path
 import re
@@ -12,11 +11,19 @@ from playwright.sync_api import expect, sync_playwright
 BASE = os.environ.get("GATTO_TEST_STATIC", "http://127.0.0.1:39880")
 BRAVE = os.environ.get("GATTO_BROWSER", "C:/Program Files/BraveSoftware/Brave-Browser/Application/brave.exe")
 OUT = Path(__file__).with_name("screenshots") / "atlante-camera"
-VIEW = (".hero-camera", ".world-camera")
+VIEW = ("#nilo", ".world-camera")
 
 
 def travel(page, selector, point):
     scene = page.locator(selector)
+    if selector == VIEW[0]:
+        scene.evaluate("""(e,p) => scrollTo({top:e.getBoundingClientRect().top+scrollY-parseFloat(getComputedStyle(e.firstElementChild).top)+(e.offsetHeight-e.firstElementChild.offsetHeight)*p,behavior:'instant'})""", point)
+        page.wait_for_function("""p => { const raw=document.querySelector('.river').style.getPropertyValue('--progress'); return Math.abs((raw ? Number(raw) : 0)-p)<.002; }""",arg=point)
+        assert abs(page.locator(".river").bounding_box()["y"] - page.locator(".site-header").bounding_box()["height"]) <= 2
+        if point:
+            expect(page.locator(".frames img")).to_have_count(2)
+            page.locator(".frames img").last.evaluate("img=>img.decode()")
+        return round(point*27), page.locator(".frames img").first.evaluate("img=>img.currentSrc")
     y, limit, sticky, count = scene.evaluate("""section => {
       const view = section.querySelector('[data-camera-view]');
       const box = section.getBoundingClientRect();
@@ -39,7 +46,33 @@ def travel(page, selector, point):
     return frame, image.evaluate("(e) => e.src")
 
 
+def check_nile(page):
+    for point in (0, .25, .5, .75, 1, .75, .5, .25, 0):
+        travel(page, VIEW[0], point)
+        if point == .5:
+            assert .45 < page.locator(".frames img").last.evaluate("img=>Number(img.style.opacity)") < .55
+
+
+def check_static_palette(page):
+    def signature():
+        return page.evaluate("""() => {
+          const root = document.documentElement;
+          const css = getComputedStyle(root);
+          return [root.style.getPropertyValue('--night'), root.style.getPropertyValue('--surface'),
+            root.style.getPropertyValue('--action'), root.hasAttribute('data-day'), root.hasAttribute('data-twilight'),
+            css.getPropertyValue('--night').trim(), getComputedStyle(document.body).backgroundColor];
+        }""")
+    baseline = signature()
+    assert baseline[0:3] == ["", "", ""] and baseline[3:5] == [False, False], baseline
+    for point in (0, .5, 1, .5, 0):
+        page.evaluate("fraction => scrollTo({top:(document.documentElement.scrollHeight-innerHeight)*fraction,behavior:'instant'})", point)
+        page.wait_for_timeout(35)
+        assert signature() == baseline, (page.url, point, baseline, signature())
+
+
 def check_scene(page, label, selector=VIEW[0], capture=False):
+    if selector == VIEW[0]:
+        return check_nile(page)
     forward = {}
     for point in (0, .25, .50, .75, 1):
         forward[point] = travel(page, selector, point)
@@ -68,6 +101,7 @@ def real_inputs(page, touch):
             cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": x, "y": y}]})
             page.wait_for_timeout(12)
         cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+        page.wait_for_timeout(350)
     else:
         page.mouse.move(900, 600)
         page.mouse.wheel(0, 245)
@@ -96,24 +130,27 @@ def full_matrix(chromium):
                     page.on("request", lambda r: requests.append(r.url))
                     page.on("pageerror", lambda e: errors.append(str(e)))
                     assert page.goto(BASE + prefix, wait_until="load").ok
-                    expect(page.get_by_role("heading", name="Un mondo da costruire insieme")).to_be_visible()
-                    initial = [url for url in requests if "/atlante/" in url]
-                    assert len(initial) <= 2 and any(url.endswith("isola-000.webp") for url in initial), initial
-                    assert page.evaluate("document.documentElement.scrollWidth === document.documentElement.clientWidth")
-                    assert page.locator("[style], style").count() == 0
-                    label = f"{gpu}-{motion}-{width}-{'prefix' if prefix != '/' else 'root'}"
-                    check_scene(page, label, capture=prefix == "/gattolandia-community/")
-                    check_scene(page, label, VIEW[1])
+                    initial = [url for url in requests if re.search(r"/viaggio/\d+(-m)?\.webp$", url)]
+                    assert 1 <= len(initial) <= 2 and all(re.search(r"/viaggio/0(-m)?\.webp$", url) for url in initial), initial
+                    check_nile(page)
+                    if gpu == "off" and motion == "reduce" and not mobile and prefix == "/":
+                        assert page.locator("#nilo.running").count() == 1
+                        page.locator(".motion").click()
+                        assert page.evaluate("localStorage.getItem('gatto-motion')") == "still"
+                        page.reload(wait_until="load")
+                        assert page.locator("#nilo.running").count() == 0
+                        page.locator(".motion").click()
+                        assert page.evaluate("localStorage.getItem('gatto-motion')") == "full"
+                        assert page.locator("#nilo.running").count() == 1
+                        check_nile(page)
                     if prefix != "/":
                         real_inputs(page, mobile)
-                        assert page.get_by_role("link", name="Esplora la roadmap").first.is_visible()
-                        pin = page.locator("[data-home-map] .pin-3")
-                        pin.tap() if mobile else pin.click()
-                        expect(page.locator("[data-home-map] #tappa-3")).to_be_visible()
-                        if mobile:
-                            page.get_by_role("button", name="Menu", exact=True).tap()
-                        page.get_by_role("navigation", name="Navigazione principale").get_by_role("link", name="Diario").click()
-                        expect(page).to_have_url(BASE + prefix + "diario.html")
+                    page.goto(BASE + prefix + "mondo.html")
+                    check_scene(page, gpu + motion, VIEW[1])
+                    if not mobile and prefix == "/":
+                        for path in ("roadmap.html", "diario.html", "galleria.html", "collabora.html"):
+                            assert page.goto(BASE + prefix + path, wait_until="load").ok
+                            check_static_palette(page)
                     assert not errors, errors
                     page.close()
                 context.close()
@@ -125,17 +162,15 @@ def fallbacks(chromium):
     for js in (True, False):
         page = browser.new_page(java_script_enabled=js, viewport={"width": 360, "height": 800})
         if js:
-            page.route(re.compile(r"/atlante/isola-(?!000)\d{3}\.webp$"), lambda route: route.abort())
+            page.route(re.compile(r"/viaggio/[1-9]\d*(-m)?\.webp$"), lambda route: route.abort())
         page.goto(BASE + "/gattolandia-community/")
         if js:
             page.locator(VIEW[0]).evaluate("e => scrollTo({top:e.getBoundingClientRect().top+scrollY+180,behavior:'instant'})")
-        if not js:
-            expect(page.locator(VIEW[0])).not_to_have_class(re.compile("camera-ready"))
-        else:
-            expect(page.locator(VIEW[0])).to_have_class(re.compile("camera-ready"))
-        expect(page.locator(".hero-island img")).to_have_attribute("src", re.compile("isola-000.webp$"))
-        page.get_by_role("link", name="Esplora la roadmap").first.click()
-        expect(page).to_have_url(BASE + "/gattolandia-community/roadmap.html")
+        page.wait_for_timeout(350)
+        expect(page.locator(".frames img").first).to_be_visible()
+        assert page.locator(".frames img").first.evaluate("img=>img.naturalWidth>0")
+        page.locator(".actions a").last.click()
+        expect(page).to_have_url(BASE + "/gattolandia-community/collabora.html")
         page.close()
     print("Poster, contenuti e link disponibili senza JS o senza fotogrammi.")
     browser.close()
@@ -143,7 +178,7 @@ def fallbacks(chromium):
 
 def record(chromium):
     browser = chromium.launch(executable_path=BRAVE, args=["--disable-gpu"])
-    page = browser.new_page(viewport={"width": 1200, "height": 820}, reduced_motion="reduce")
+    page = browser.new_page(viewport={"width": 1200, "height": 820}, reduced_motion="no-preference")
     page.goto(BASE + "/gattolandia-community/")
     frames = OUT / "clip-frames"
     frames.mkdir(exist_ok=True)
@@ -186,32 +221,12 @@ def approved(playwright):
                 if phone and prefix != "/":
                     page.set_viewport_size({"width": 390, "height": 600})
                 scene = page.locator(selector)
-                picture = scene.locator("[data-camera-image]")
-                shots, frames = set(), []
-                label = f"{name}-{key}-{'prefix' if prefix != '/' else 'root'}"
-                for point in (0, .5, 1, .5, 0):
-                    frame, _ = travel(page, selector, point)
-                    frames.append(frame)
-                    if len(frames) <= 3:
-                        shots.add(sha256(picture.screenshot(path=OUT / f"{label}-{frame:03}.png")).hexdigest())
-                assert len(shots) == 3 and frames == frames[::-1], (label, frames)
+                check_scene(page, name, selector)
                 assert page.evaluate("document.documentElement.scrollWidth === document.documentElement.clientWidth")
-                print(label, frames, "3 immagini visivamente distinte", flush=True)
             page.goto(BASE + prefix + "roadmap.html#tappa-2")
-            surface = page.locator(".map-surface")
-            assert surface.evaluate("(e) => getComputedStyle(e).transform") != "none"
-            overview = page.get_by_role("button", name="Vista d’insieme")
-            overview.tap() if phone else overview.press("Enter")
-            expect(page.locator(".route-map")).not_to_have_attribute("data-map-point", "2")
-            pin = page.locator(".pin-3")
-            pin.tap() if phone else pin.press("Enter")
-            expect(page.locator("#tappa-3")).to_be_focused()
-            expect(page.locator(".route-map")).to_have_attribute("data-map-point", "3")
-            page.wait_for_function("""() => document.querySelector(".map-surface").getBoundingClientRect().width >\n                document.querySelector(".route-map").getBoundingClientRect().width * 1.4""")
-            assert surface.bounding_box()["width"] > page.locator(".route-map").bounding_box()["width"] * 1.4
-            overview.tap() if phone else overview.press("Enter")
-            assert page.url.endswith("#tappa-3")
-            print(name, prefix, "roadmap: dettaglio, zoom e ritorno", flush=True)
+            expect(page.locator("#tappa-2 ul")).to_be_visible()
+            page.locator("#tappa-3 summary").click()
+            expect(page.locator("#tappa-3 ul")).to_be_visible()
         page.close()
         browser.close()
 

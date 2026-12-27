@@ -90,6 +90,11 @@ const cameras = [...document.querySelectorAll("[data-camera]")].map((section) =>
   }
 
   return () => {
+    if (document.documentElement.hasAttribute("data-still")) {
+      desired = first;
+      show(first,poster);
+      return;
+    }
     const bounds = section.getBoundingClientRect();
     const top = Number.parseFloat(getComputedStyle(view).top) || 0;
     const distance = bounds.height - view.offsetHeight;
@@ -103,53 +108,6 @@ const cameras = [...document.querySelectorAll("[data-camera]")].map((section) =>
     schedule();
   };
 });
-
-const hero = document.querySelector("[data-hero-camera]");
-if (hero) {
-  const view = hero.querySelector("[data-camera-view]");
-  const cave = hero.querySelector("[data-cutaway-cave]");
-  const art = hero.querySelector(".hero-cutaway-art");
-  let started = false;
-  let ready = false;
-  let revealStart = .47;
-
-  hero.classList.add("camera-ready");
-  const motion = () => art.getAnimations?.().find((animation) => animation.animationName === "hero-surface-advance");
-  if (!motion()) hero.classList.remove("camera-ready");
-
-  cameras.push(() => {
-    const animation = motion();
-    if (!animation) return;
-    const bounds = hero.getBoundingClientRect();
-    const distance = bounds.height - view.offsetHeight;
-    if (distance <= 0 || bounds.bottom < 0 || bounds.top >= innerHeight) return;
-    const top = Number.parseFloat(getComputedStyle(view).top) || 0;
-    const progress = Math.max(0, Math.min(1, (top - bounds.top) / distance));
-    animation.currentTime = Math.min(1, progress / .47) * 1000;
-
-    if (!started) {
-      started = true;
-      cave.sizes = "(max-width: 688px) 85vw, 55vw";
-      cave.srcset = cave.dataset.small + " 800w, " + cave.dataset.src + " 1402w";
-      cave.src = cave.dataset.src;
-      const available = () => {
-        const current = hero.getBoundingClientRect();
-        // Keep the frame still at decode time. A delayed image reveals from
-        // the next available part of the scroll, or on the return journey.
-        revealStart = Math.max(.47, Math.min(1, (top - current.top) / distance));
-        ready = true;
-        hero.classList.remove("camera-cave-unavailable");
-      };
-      cave.decode().then(available, () => hero.classList.add("camera-cave-unavailable"));
-    }
-
-    if (!ready) return;
-    const index = Math.floor((progress - revealStart) * 55);
-    if (progress <= .47) revealStart = .47;
-    if (index <= 0) delete hero.dataset.cutaway;
-    else hero.dataset.cutaway = index >= 12 ? "cave" : "blend-" + index;
-  });
-}
 
 if (cameras.length) {
   let scheduled = false;
@@ -165,5 +123,6 @@ if (cameras.length) {
   window.addEventListener("resize", refreshCameras, { passive: true });
   window.visualViewport?.addEventListener("resize", refreshCameras, { passive: true });
   window.addEventListener("pageshow", refreshCameras);
+  window.addEventListener("motionchange", refreshCameras);
   refreshCameras();
 }

@@ -5,6 +5,58 @@ const apiBase = local ? location.origin
 const publicOrigin = "https://gattolandia.gattogamer178.it";
 const referencePattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
+function guideApplication(form) {
+  const groups = [["discord","github","age"],["interest","interestOther"],["agent","agentOther","motivation"]];
+  const steps = document.querySelectorAll(".steps li");
+  const heading = document.querySelector("#step-count");
+  const submit = form.querySelector("[type=submit]");
+  const back = document.createElement("button");
+  const review = document.createElement("dl");
+  back.type = "button";
+  back.className = "button outline";
+  back.textContent = "Indietro";
+  submit.before(review, back);
+  let current = 0;
+  form.noValidate = true;
+  function show(index, focus = true) {
+    current = index;
+    review.replaceChildren();
+    review.hidden = index !== 3;
+    groups.forEach((names,i) => names.forEach(name => {
+      const field = form.elements[name];
+      const label = field.closest("label");
+      const extra = name.endsWith("Other") && !field.required;
+      label.hidden = i !== index || extra;
+      if (!review.hidden && !extra) {
+        const term = document.createElement("dt"), value = document.createElement("dd");
+        term.textContent = Array.from(label.childNodes).filter(node => node.nodeType === Node.TEXT_NODE).map(node => node.textContent).join("").trim();
+        value.textContent = field.type === "checkbox" ? "Confermato" : field.value;
+        review.append(term, value);
+      }
+    }));
+    form.querySelector("#motivazione-esempio").hidden = index !== 2;
+    steps.forEach((step,i) => step.toggleAttribute("data-selected",index === i));
+    heading.textContent = "Passo " + (index + 1) + " di 4";
+    heading.nextElementSibling.textContent = steps[index].textContent;
+    back.hidden = !index;
+    submit.textContent = index === 3 ? "Invia candidatura" : "Continua →";
+    if (focus) heading.nextElementSibling.focus();
+  }
+  back.onclick = () => show(current-1);
+  form.addEventListener("reset", () => queueMicrotask(() => show(0,false)));
+  form.addEventListener("submit", event => {
+    const invalid = groups.findIndex(names => names.some(name => !form.elements[name].validity.valid));
+    if (invalid >= 0 && invalid <= current) {
+      if (current !== invalid) show(invalid);
+      form.reportValidity();
+    } else if (current === 3) return;
+    else show(current+1);
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+  show(0,false);
+}
+
 function enableForm(form, simulated) {
   for (const select of form.querySelectorAll("[data-other]")) {
     const field = form.elements[select.dataset.other];
@@ -40,6 +92,9 @@ function enableForm(form, simulated) {
   async function responseData(response) {
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
+      if (form.dataset.form === "application" && response.status === 503 && typeof data.error === "string") {
+        throw new Error(data.error);
+      }
       if (form.dataset.form === "bug" && response.status === 503) {
         throw new Error("Il modulo non è disponibile al momento. Riprova più tardi.");
       }
@@ -87,7 +142,7 @@ function enableForm(form, simulated) {
     if (attempt?.serialized !== serialized) attempt = { serialized, key: crypto.randomUUID() };
 
     busy = true;
-    const button = form.querySelector("button");
+    const button = form.querySelector("[type=submit]");
     button.setAttribute("aria-disabled", "true");
     status.textContent = "Invio in corso…";
     try {
@@ -131,9 +186,13 @@ function enableForm(form, simulated) {
       attempt = undefined;
     } catch (error) {
       const detail = error instanceof TypeError || error.name === "TimeoutError" ? "Servizio temporaneamente irraggiungibile." : error.message;
+      const applicationClosed = form.dataset.form === "application" && detail.startsWith("Le candidature");
+      if (applicationClosed) form.querySelector("fieldset").disabled = true;
       status.textContent = form.dataset.form === "bug" && !bugPostStarted &&
         (error instanceof TypeError || error.name === "TimeoutError")
         ? "Invio non avviato: il servizio non risponde. Riprova più tardi."
+        : applicationClosed
+          ? detail + " Nessun dato è stato salvato."
         : "Ricezione non confermata. " + detail;
       if (form.dataset.form === "bug" && bugPostStarted && (error.uncertain || error instanceof TypeError || error.name === "TimeoutError")) {
         bugOutcomeUnknown = true;
@@ -151,12 +210,13 @@ function enableForm(form, simulated) {
     }
   });
 
+  if (form.dataset.form === "application") guideApplication(form);
   ui.disabled = false;
   status.textContent = simulated ? "Modalità locale. Usa solo dati fittizi." : "";
   if (form.dataset.form === "bug") {
     try { bugOutcomeUnknown = sessionStorage.getItem(bugUnknownKey) === "1"; } catch { /* session storage may be unavailable */ }
     if (bugOutcomeUnknown) {
-      const button = form.querySelector("button");
+      const button = form.querySelector("[type=submit]");
       button.disabled = true;
       status.textContent = "Un invio precedente non ha avuto conferma. Non inviare di nuovo; controlla prima le issue pubbliche.";
       showPublicIssuesLink();
@@ -173,6 +233,10 @@ function reportAvailability(message) {
     status.textContent = message;
     if (alternative) status.append(" Contatto: ", alternative, ".");
   }
+  const form = document.querySelector('[data-form="application"]');
+  const formStatus = form?.querySelector(".form-status");
+  if (form) form.querySelector("fieldset").disabled = true;
+  if (formStatus) formStatus.textContent = message;
 }
 
 async function checkAvailability() {
@@ -193,13 +257,33 @@ async function checkAvailability() {
   }
   const state = await response.json().catch(() => null);
   if (state?.simulated !== local ||
-      !["application", "suggestion", "newsletter", "bug"].every((key) => typeof state[key] === "boolean")) {
+      !["application", "suggestion", "newsletter", "bug"].every((key) => typeof state[key] === "boolean") ||
+      typeof state.applicationMessage !== "string") {
     reportAvailability("Non riusciamo a verificare lo stato. Riprova più tardi.");
     return;
   }
 
   for (const status of flowStatuses) {
     const kind = status.dataset.flowStatus;
+    if (kind === "application") {
+      const applicationForm = document.querySelector('[data-form="application"]');
+      const publicMessage = state.applicationMessage || "Le candidature apriranno il 7 gennaio 2027.";
+      if (!state.application) {
+        const alternative = status.querySelector("a");
+        status.textContent = publicMessage;
+        if (alternative) status.append(" Contatto: ", alternative, ".");
+        applicationForm.querySelector("fieldset").disabled = true;
+        applicationForm.querySelector(".form-status").textContent = publicMessage;
+        continue;
+      }
+      enableForm(applicationForm, state.simulated);
+      const alternative = status.querySelector("a");
+      status.textContent = state.simulated ? "Modalità di prova. Usa solo dati fittizi." : state.applicationMessage;
+      if (alternative) status.append(" Contatto: ", alternative, ".");
+      document.querySelector("#candidatura").hidden = false;
+      document.querySelector("[data-form-entry]").hidden = false;
+      continue;
+    }
     if (!state[kind]) {
       const alternative = status.querySelector("a");
       status.textContent = kind === "newsletter" ? "Le iscrizioni sono chiuse al momento." :

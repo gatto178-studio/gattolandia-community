@@ -14,7 +14,7 @@ Progetto community indipendente, in sviluppo. La prima tappa è un’alpha Survi
 La Terra di Gattolandia è pensata come un mondo di isole, regioni, fiumi, laghi e mari. Al centro dell’identità del progetto c’è **l’isola di Gattolandia**: il profilo di una testa di gatto, due laghi come occhi, un rilievo come naso e un fiume continuo fra due foci. I riferimenti principali restano riconoscibili; coste e terreno devono sembrare naturali, con biomi ispirati all’Italia anziché disegnati al blocco.
 
 - **Survival prima di tutto.** Si parte vicino all’esperienza vanilla, senza roleplay obbligatorio. La community potrà dare forma agli insediamenti, ai collegamenti e alle infrastrutture.
-- **Una Terra da attraversare.** Il perimetro di progetto è **200.000 × 200.000 blocchi**: una scelta di scala, non una mappa già generata o disponibile.
+- **Una Terra da attraversare.** Il perimetro di progetto è **320.000 × 280.000 blocchi**: una scelta di scala, non una mappa già generata o disponibile.
 - **Java e Bedrock insieme.** Il traguardo è il cross-play senza mod obbligatorie sul client, usando plugin e datapack sul server. L’accesso e la compatibilità vanno verificati prima di ogni apertura; nessuna promessa indiscriminata per dispositivi o console. I pacchetti risorse previsti non richiedono l’installazione di un modpack.
 - **Rotte, stati ed economia.** La visione comprende trasporti su terra, acqua e aria, una mappa web 2D leggera e gli **Urvi** come valuta di gioco comune. Stati e valute locali, patenti per grandi mezzi e controllo del traffico (ATC) sono funzionalità future, non attive.
 - **Un mondo persistente.** L’obiettivo è far crescere città e paesaggi senza reset periodici; eventuali sistemi industriali e di automazione saranno facoltativi.
@@ -28,9 +28,9 @@ Il progetto sviluppa prima il nucleo Survival. L’approccio tecnico prevede un 
 
 ## Roadmap
 
-![Carta di viaggio di Gattolandia: prototipi, alpha Survival privata, playtest su invito, server pubblico, rotte e spazio](assets/roadmap.svg)
+Worldgen 0.0.9 è archiviata. La geografia copre 320.000 × 280.000 blocchi, con 56 biomi vanilla dell’Overworld e 100 formazioni vulcaniche, di cui 24 attive. La qualificazione Java e Bedrock, le prestazioni sostenute e le fondamenta del server restano da verificare.
 
-[Apri l’illustrazione a dimensione intera](assets/roadmap.svg) · [Versione testuale della roadmap](ROADMAP.md)
+[Roadmap pubblica](https://gattolandia.gattogamer178.it/roadmap.html) · [Gestione in Studio](ROADMAP.md)
 
 Le tappe indicano l’ordine di massima, non scadenze. Il passaggio alla fase pubblica richiede prove di stabilità, compatibilità e gestione della community.
 
@@ -76,7 +76,7 @@ La presentazione di tutte le pagine vive in CSS esterni. `assets/js/site.js` ges
 
 | Contenuto | File ed esempio | Anteprima locale |
 | --- | --- | --- |
-| Focus e tappe | [`roadmap.html`](roadmap.html), blocchi `FOCUS` e `ROADMAP`. Aggiorna la data del focus a mano, solo quando cambia il resoconto, e le informazioni in `<article id="tappa-2">`. Lo stesso contenuto appare sulla Home e sulla Roadmap, anche nell’export statico. | [Tappa 2](http://127.0.0.1:28780/roadmap.html#tappa-2) |
+| Roadmap | [Studio](http://127.0.0.1:28780/admin/#roadmap) · Solo owner. Salva la bozza, controlla l’anteprima e conferma la pubblicazione per aggiornare Home e Roadmap insieme. | [Tappe](http://127.0.0.1:28780/roadmap.html) |
 | Diario | [Studio](http://127.0.0.1:28780/admin/). Crea una bozza, scrivi titolo, slug, sommario e sezioni Markdown, quindi aggiungi la copertina con alt. **Immagine al cursore** spezza un blocco Markdown senza cambiare l’ordine dei paragrafi. Ogni immagine può essere spostata con le frecce. In **Larghezza → Personalizzata** scegli una misura intera tra 1 e 100% della colonna o tra 1 e 1200 px, sempre contenuta nella colonna. I preset restano disponibili. Usa una firma pubblica approvata dall’owner. L’owner vede l’anteprima e conferma la pubblicazione. Lo slug resta stabile dopo la prima pubblicazione. [`diario.html`](diario.html) contiene il layout di partenza e lo stato vuoto. | [Diario](http://127.0.0.1:28780/diario.html) e anteprima dello snapshot pubblicato |
 | Team e crediti | [`chi-siamo.html`](chi-siamo.html), commento `TEAM`. Aggiungi un profilo approvato con `<h3>Nome pubblico · Ruolo</h3>` e descrizione breve. Aggiorna i link verificati nel blocco `PROFILI` e registra il credito in [`CREDITS.md`](CREDITS.md). | [Persone e ruoli](http://127.0.0.1:28780/chi-siamo.html#profili) |
 | Contatto | [`collabora.html`](collabora.html), commento `CONTATTO`. Aggiorna l’`href` del link «Repository pubblica». Il recapito per le richieste privacy è in [`privacy.html`](privacy.html). | [Contatti](http://127.0.0.1:28780/collabora.html#contatti) |
@@ -85,9 +85,7 @@ Lo Studio ricava gli slot dalle pagine pubbliche. Per aggiungerne uno, usa per e
 
 ### Due riprese dell’Atlante
 
-Home e Il mondo usano i WebP approvati in `assets/atlante/`. Sono panoramiche e zoom 2,5D, con uno stacco al sottosuolo nella Home. Il movimento segue lo scroll in entrambe le direzioni e i fotogrammi vengono richiesti durante la visita. La pagina Il mondo percorre la sequenza costiera al contrario, dalla vista ampia alla foce.
-
-Per aggiornare un fotogramma, conserva i nomi delle sequenze e il formato WebP, 720 × 576. Se cambia il numero di frame, aggiorna gli attributi nelle pagine e le allowlist di `backend/src/content.mjs` e `backend/scripts/pages_snapshot.py`.
+La Home usa i 28 scatti cronologici del Nilo in `assets/viaggio/`. Le varianti desktop e mobile hanno larghezza 1920 e 900 px. La carta mondiale usa il raster HD Worldgen 0.0.9 e il dettaglio georeferenziato di Gattolandia. Vedi [metodo e dimensioni](assets/README.md). Il pulsante nella barra permette di ridurre le animazioni e memorizza la scelta sul dispositivo. Il mondo conserva anche la sequenza costiera illustrata di 24 fotogrammi in `assets/atlante/`. I file esportabili sono elencati in `backend/src/content.mjs` e `backend/scripts/pages_snapshot.py`.
 
 ### Marchio e favicon
 
